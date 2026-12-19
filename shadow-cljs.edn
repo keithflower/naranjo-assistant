@@ -1,0 +1,23 @@
+;; shadow-cljs configuration
+{:source-paths ["src" "test"]
+
+ :dependencies [[reagent "2.0.1"]
+                [funcool/promesa "12.1.0-809"]]
+
+ ;; `npx shadow-cljs watch app` serves public/ at http://localhost:8000
+ :dev-http {8000 "public"}
+
+ :builds
+ {;; The site. :esm output so the WebLLM library can be loaded with a
+  ;; dynamic import() from the CDN at runtime (kept out of the bundle).
+  :app {:target :esm
+        :output-dir "public/js"
+        :asset-path "js"
+        :modules {:main {:init-fn naranjo.app/init}}
+        :release {:compiler-options {:infer-externs :auto}}}
+
+  ;; Unit tests on Node: `npm test`
+  :test {:target :node-test
+         :output-to "out/test.js"
+         :ns-regexp "-test$"
+         :autorun false}}}

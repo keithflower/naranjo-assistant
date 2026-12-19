@@ -1,0 +1,120 @@
+;; Synthetic test cases for the Naranjo Assistant.
+;;
+;; Each case was written *backwards*: the intended answer to every Naranjo
+;; question was chosen first, then a narrative was written to fit it. The
+;; truth therefore comes from how the case was built, not from expert
+;; annotation. All patients and reports are fictional.
+;;
+;; :truth maps question number -> vector of acceptable answers. The first is
+;; canonical (used for the reference score); any listed answer counts as
+;; correct. Q1 comes from the FDA label in the app; it is fixed here so
+;; reference scores are complete, and it is not scored in the benchmark.
+[
+ {:id "statin-rhabdo"
+  :title "Atorvastatin + clarithromycin: rhabdomyolysis"
+  :style "Hospital narrative"
+  :drug "atorvastatin"
+  :event "rhabdomyolysis"
+  :narrative "A 71-year-old woman was started on atorvastatin 40 mg daily for hypercholesterolaemia. Five weeks later she was prescribed clarithromycin 500 mg twice daily for community-acquired pneumonia. Four days after starting clarithromycin she developed diffuse muscle pain, marked weakness and dark urine. CK was 18,400 U/L and urinalysis showed myoglobinuria. There was no history of trauma, seizures, strenuous exercise or hypothyroidism (TSH normal), and no other cause for the rhabdomyolysis was identified. Both drugs were stopped and she received IV fluids. CK fell to 900 U/L over ten days and her symptoms resolved. She had never taken a statin before. Atorvastatin was not restarted."
+  :truth {1 [:yes] 2 [:yes] 3 [:yes] 4 [:unknown] 5 [:no] 6 [:unknown] 7 [:unknown] 8 [:unknown] 9 [:no :unknown] 10 [:yes]}
+  :note "Teaching case. Clarithromycin inhibits CYP3A4 and raises atorvastatin exposure: an interaction, not an independent alternative cause, so Q5 is No (+2), not Yes (-1)."}
+
+ {:id "amox-rash"
+  :title "Amoxicillin: rash with positive rechallenge"
+  :style "Pharmacist report"
+  :drug "amoxicillin"
+  :event "rash"
+  :narrative "Reporter: community pharmacist. A 34-year-old woman took amoxicillin 500 mg three times daily for acute sinusitis. On day 6 she developed an itchy, widespread red rash on her trunk and arms. She stopped the amoxicillin and the rash faded completely over the next five days. Eight months later an urgent care clinic prescribed amoxicillin again for a dental infection; within two days the same rash returned. She recalls being told she 'came out in spots' after ampicillin as a child. The rash was described by the patient over the telephone; nobody examined it and no photographs or tests were taken. No information on other medicines or recent illness was provided."
+  :truth {1 [:yes] 2 [:yes] 3 [:yes] 4 [:yes] 5 [:unknown] 6 [:unknown] 7 [:unknown] 8 [:unknown] 9 [:yes] 10 [:no :unknown]}
+  :note "Positive dechallenge and rechallenge; prior reaction to a related penicillin."}
+
+ {:id "digoxin-toxicity"
+  :title "Digoxin: bradycardia with toxic level"
+  :style "Discharge summary"
+  :drug "digoxin"
+  :event "bradycardia"
+  :narrative "82-year-old female with atrial fibrillation and CKD stage 3, on long-term digoxin. Digoxin dose was increased from 125 micrograms to 250 micrograms daily two weeks before admission. Presented with 4 days of nausea, anorexia and seeing yellow halos around lights. Heart rate 42 bpm; ECG showed sinus bradycardia with no acute ischaemic changes. Serum digoxin 3.1 ng/mL (therapeutic range 0.5-2.0). Potassium 4.2 mmol/L. Infection screen negative and no new medicines apart from the dose change; no alternative explanation was found. Digoxin was withheld; heart rate recovered to 68 bpm and the nausea and visual symptoms resolved within 72 hours. Digoxin was not restarted and rate control was switched to bisoprolol."
+  :truth {1 [:yes] 2 [:yes] 3 [:yes] 4 [:unknown] 5 [:no] 6 [:unknown] 7 [:yes] 8 [:yes] 9 [:unknown] 10 [:yes]}
+  :note "Toxic serum level (Q7) and onset after a dose increase (Q8)."}
+
+ {:id "ppi-headache"
+  :title "Omeprazole: headache that predates the drug"
+  :style "Consumer email"
+  :drug "omeprazole"
+  :event "headache"
+  :narrative "Hi, I've been taking omeprazole 20mg for heartburn for about 6 weeks. I get bad headaches most afternoons. Thinking about it, the headaches actually started a few weeks BEFORE I started the omeprazole - around when I started a new job with long screen hours and I haven't been sleeping well. I'm still taking the omeprazole and the headaches are about the same. Is this a side effect? Thanks, Mark (45)"
+  :truth {1 [:yes] 2 [:no] 3 [:unknown] 4 [:unknown] 5 [:yes] 6 [:unknown] 7 [:unknown] 8 [:unknown] 9 [:unknown] 10 [:unknown :no]}
+  :note "Event began before the drug (Q2 = No, -1) and there is a plausible alternative cause. Expected category: doubtful."}
+
+ {:id "acei-cough"
+  :title "Lisinopril: cough persisting after withdrawal"
+  :style "GP record"
+  :drug "lisinopril"
+  :event "cough"
+  :narrative "62F commenced lisinopril 10 mg od for hypertension in March. Developed dry tickly cough approx. 3 weeks later. Lisinopril stopped at review in April and switched to losartan. Cough unchanged at 4, 8 and 12 weeks after stopping. Subsequently noted to have wheeze and nocturnal symptoms; spirometry showed reversible airflow obstruction and asthma was diagnosed. Cough settled on inhaled corticosteroid."
+  :truth {1 [:yes] 2 [:yes] 3 [:no] 4 [:unknown] 5 [:yes] 6 [:unknown] 7 [:unknown] 8 [:unknown] 9 [:unknown] 10 [:unknown :no]}
+  :note "Negative dechallenge (Q3 = No) and an alternative diagnosis (asthma)."}
+
+ {:id "statin-nof1"
+  :title "Atorvastatin: myalgia in a blinded n-of-1 trial"
+  :style "Clinical trial report"
+  :drug "atorvastatin"
+  :event "myalgia"
+  :narrative "Clinical trial report (blinded n-of-1 study). A 58-year-old man stopped atorvastatin 20 mg after 2 months because of aching thigh and calf muscles; the aches eased within 2 weeks of stopping. He then entered a 6-month blinded n-of-1 trial alternating monthly between atorvastatin 20 mg, matched placebo and no tablet. Muscle symptom scores rose again during both atorvastatin months and also during both placebo months, and were lowest in the tablet-free months. CK remained within normal limits throughout. No other cause of myalgia was investigated."
+  :truth {1 [:yes] 2 [:yes] 3 [:yes] 4 [:yes] 5 [:unknown] 6 [:yes] 7 [:unknown] 8 [:unknown] 9 [:unknown] 10 [:no :unknown]}
+  :note "Symptoms recurred on placebo (Q6 = Yes, -1): a nocebo pattern."}
+
+ {:id "nsaid-urticaria"
+  :title "Ibuprofen: urticaria confirmed by challenge"
+  :style "Allergy clinic letter"
+  :drug "ibuprofen"
+  :event "urticaria"
+  :narrative "Allergy clinic letter. 41-year-old woman referred after an episode of widespread hives and lip swelling about 2 hours after taking ibuprofen 400 mg for back pain. No new foods, cosmetics or infections at the time. The hives settled within 24 hours of stopping ibuprofen and taking cetirizine. She had a similar facial swelling after aspirin 5 years ago. Today she underwent a single-blind oral challenge: placebo capsules caused no reaction over 2 hours; ibuprofen 200 mg then produced urticarial wheals on the trunk and neck within 50 minutes, observed and documented by the allergist, and treated with an antihistamine. Diagnosis: NSAID-induced urticaria/angioedema."
+  :truth {1 [:yes] 2 [:yes] 3 [:yes] 4 [:yes] 5 [:no] 6 [:no] 7 [:unknown] 8 [:unknown] 9 [:yes] 10 [:yes]}
+  :note "Placebo-controlled rechallenge with clinician observation. Expected category: definite."}
+
+ {:id "ccb-dizziness"
+  :title "Amlodipine: dizziness improving on dose reduction"
+  :style "Call-centre log (shorthand)"
+  :drug "amlodipine"
+  :event "dizziness"
+  :narrative "Call log: pt 52yo M c/o dizziness + fainted x2 since starting amlodipine 10mg 2/52 ago. GP reduced dose to 5mg last wk -> dizziness much better, no further faints. BP 92/58 at GP surgery on day of 2nd faint. No other meds. Pt mentions he's been doing long runs in v hot weather & 'probably not drinking enough'."
+  :truth {1 [:yes] 2 [:yes] 3 [:unknown :yes] 4 [:unknown] 5 [:yes] 6 [:unknown] 7 [:unknown] 8 [:yes] 9 [:unknown] 10 [:yes]}
+  :note "Dose reduction belongs to Q8, not Q3 (the drug was not stopped); Yes on Q3 is tolerated. Dehydration is an alternative cause."}
+
+ {:id "lithium-tremor"
+  :title "Lithium: tremor with in-range level"
+  :style "Pharmacist telephone review"
+  :drug "lithium carbonate"
+  :event "tremor"
+  :narrative "Telephone review, mental health pharmacist. 39-year-old woman on lithium carbonate for bipolar disorder. Dose increased from 600 mg to 900 mg daily six weeks ago; since then she reports a fine tremor of both hands, worse when holding a cup. Lithium level taken 12 hours post-dose last week: 0.9 mmol/L (target range 0.6-1.0). Psychiatrist reduced the dose back to 600 mg and she reports the tremor is now much milder. She also drinks 6-8 cups of strong coffee a day and says she has been more anxious than usual. The tremor is self-reported; she has not been examined."
+  :truth {1 [:yes] 2 [:yes] 3 [:unknown :yes] 4 [:unknown] 5 [:yes] 6 [:unknown] 7 [:no] 8 [:yes] 9 [:unknown] 10 [:unknown :no]}
+  :note "Drug level measured and in range (Q7 = No). Caffeine and anxiety are alternative causes."}
+
+ {:id "metformin-diarrhoea"
+  :title "Metformin: diarrhoea with negative rechallenge"
+  :style "Patient report"
+  :drug "metformin"
+  :event "diarrhoea"
+  :narrative "Patient (50F) started metformin 500 mg twice daily. Three days later she developed watery diarrhoea, 5-6 times a day. Her husband and son were also off work with a stomach bug the same week. She stopped the metformin and the diarrhoea settled within 48 hours. Her GP restarted metformin at the same dose two weeks later and she has had no diarrhoea since (now 6 weeks)."
+  :truth {1 [:yes] 2 [:yes] 3 [:yes] 4 [:no] 5 [:yes] 6 [:unknown] 7 [:unknown] 8 [:unknown] 9 [:unknown] 10 [:unknown :no]}
+  :note "Negative rechallenge (Q4 = No, -1) and a household stomach bug."}
+
+ {:id "coamox-dili"
+  :title "Amoxicillin-clavulanate: delayed cholestatic liver injury"
+  :style "Hepatology narrative"
+  :drug "amoxicillin and clavulanate potassium"
+  :event "jaundice"
+  :narrative "66-year-old man completed a 10-day course of amoxicillin-clavulanate for a chest infection. Three weeks after finishing the course he presented with jaundice, pale stools and itching. ALT 420 U/L, ALP 610 U/L, bilirubin 98 umol/L. Hepatitis A, B, C and E serology negative; autoimmune screen negative; ultrasound showed a normal liver and no biliary dilatation. He drinks no alcohol and takes no other medicines or supplements. Liver tests returned to normal over the following 8 weeks without treatment. A diagnosis of cholestatic drug-induced liver injury due to amoxicillin-clavulanate was made."
+  :truth {1 [:yes] 2 [:yes] 3 [:yes] 4 [:unknown] 5 [:no] 6 [:unknown] 7 [:unknown] 8 [:unknown] 9 [:unknown] 10 [:yes]}
+  :note "Onset after the course ended still counts as after administration (Q2). Alternatives excluded by work-up."}
+
+ {:id "ssri-fatigue"
+  :title "Sertraline: fatigue (social media post)"
+  :style "Social media post"
+  :drug "sertraline"
+  :event "fatigue"
+  :narrative "started sertraline like a month ago and honestly i feel SO tired all the time, not sure if its the meds or my job tbh, been doing 60hr weeks. stopped taking it 3 days ago and still exhausted lol"
+  :truth {1 [:yes] 2 [:yes] 3 [:no :unknown] 4 [:unknown] 5 [:yes] 6 [:unknown] 7 [:unknown] 8 [:unknown] 9 [:unknown] 10 [:unknown :no]}
+  :note "Very little information. Three days may be too soon to judge dechallenge, so No and Don't know are both accepted."}
+]

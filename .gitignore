@@ -1,0 +1,6 @@
+node_modules/
+.shadow-cljs/
+.cpcache/
+out/
+# compiled ClojureScript (built by CI or `npm run release`)
+public/js/

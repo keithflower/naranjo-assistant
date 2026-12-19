@@ -1,0 +1,115 @@
+# Naranjo Assistant
+
+A demo that applies the **Naranjo adverse drug reaction probability scale** to a free-text case narrative, using a small language model that runs **entirely in the visitor's browser** (WebGPU via [WebLLM](https://github.com/mlc-ai/web-llm)). It's written in **ClojureScript** with **Reagent**, built with shadow-cljs, and deployed to GitHub Pages by a GitHub Actions workflow.
+
+**Live demo:** `https://<your-username>.github.io/naranjo-assistant/`
+
+## How it works
+
+- **The model reads, code scores, the reviewer decides.** For each of Q2–Q10 the model proposes Yes / No / Don't know and cites the numbered sentences it relied on. The score and category are calculated in code, and every answer can be changed by the reviewer.
+- **Built for slow hardware ("lean" design).**
+  - The narrative's sentences are numbered, and answers cite sentence numbers rather than copying text: a few tokens per answer.
+  - The questions are asked as one growing conversation, so WebLLM reads the narrative once and keeps it in its cache.
+  - Explanations are written only when the reviewer clicks **Explain**.
+  - Q6 (placebo) and Q7 (drug level) are answered Don't know by rule when the narrative mentions neither.
+- **Evidence rule.** A Yes or No that cites no valid sentence is set to Don't know and flagged. Cited sentences are highlighted in the narrative.
+- **Q1 from the FDA label.** "Previous conclusive reports" can't be judged from a narrative, so the app fetches the drug's label from [openFDA](https://open.fda.gov/apis/drug/label/) and searches its safety sections for the event, with the model suggesting label-style synonyms first.
+- **Will it run here?** A tab that checks WebGPU, half-precision support, GPU details, memory, whether the model files and code can be downloaded from this network, and whether the browser has a built-in AI model. Then it runs a timed speed test. **Copy report** gives a text summary to send to IT.
+- **Privacy.** The model runs on the user's GPU. The only network calls are the one-time model download (cached afterwards) and the openFDA lookup, which sends the drug name only.
+
+## Code layout
+
+```
+src/naranjo/
+  core.cljc       the scale: questions, points, scoring, categories
+  sentences.cljc  splitting a narrative into numbered sentences
+  lean.cljc       the lean prompts, Q6/Q7 rules, the evidence rule
+  verify.cljc     quote checking (used by the original prompt design in the eval)
+  label.cljc      searching an FDA label for the event; deciding Q1
+  prompts.cljc    suggested models; the original prompt design (kept for comparison)
+  cases.edn       synthetic test cases (inlined at compile time by cases.cljs)
+  casefile.cljs   reading private test-case files (JSON/EDN)
+  reply.cljs      reading JSON out of a model reply
+  llm.cljs        WebLLM engine (+ mock engine), assessing a case, Explain
+  label_api.cljs  openFDA fetch (drug name only)
+  benchmark.cljs  benchmark runner, run storage, JSON/Markdown export
+  app.cljs        Reagent UI
+public/
+  index.html, css/style.css, worker.js (WebLLM web worker), data/results.json
+test/naranjo/     cljs.test unit tests
+eval/             offline evaluation against a local model server (nbb)
+```
+
+The `.cljc` namespaces are plain Clojure with no browser dependencies, so the same code runs in the app, the tests and the offline evaluation.
+
+WebLLM isn't bundled. It's loaded at runtime with a dynamic `import()` from a pinned CDN URL (`naranjo.llm/webllm-version` and `public/worker.js`, currently `0.2.89`). The build output is an ES module (`:target :esm`).
+
+## Develop
+
+Requires Node 18+ and Java 11+ (Java 21 recommended).
+
+```bash
+npm install
+npm run dev          # shadow-cljs watch; open http://localhost:8000 (hot reload)
+npm test             # cljs.test unit tests on Node
+npm run release      # optimised build into public/js/
+```
+
+To try the interface without a GPU, open `http://localhost:8000/?mock`. Answers then come from a scripted stand-in that returns the reference answers for the built-in examples. It's for UI testing only, and a banner says so.
+
+For REPL-driven work, connect your editor to shadow-cljs's nREPL (`npx shadow-cljs watch app`, then select the `:app` build). With a model loaded in the browser you can call `naranjo.llm/assess-question` directly and iterate on prompts in `naranjo.prompts`.
+
+## Deploy to GitHub Pages
+
+1. Create a repository (e.g. `naranjo-assistant`) and push to `main`.
+2. In the repository, go to **Settings → Pages → Build and deployment** and set Source to **GitHub Actions**.
+3. Every push to `main` then runs `.github/workflows/pages.yml`: install, unit tests, release build, deploy. The site appears at `https://<username>.github.io/<repo>/`.
+
+To host it on your own site instead, run `npm run release` and copy the `public/` folder.
+
+## Models
+
+The default is **Qwen3.5 4B**, the most accurate model in the offline evaluation (`eval/RESULTS.md`). **Qwen3.5 2B** is the lighter option for machines with 8 GB of memory: its mistakes were mostly a cautious Don't know. The selector also offers Qwen3 4B and larger models, plus every other model in WebLLM's prebuilt list (marked "not evaluated"). Qwen3 1.7B is left out of the suggestions because it answered Yes too readily. The f16 or f32 build is chosen automatically depending on the GPU.
+
+## Benchmark (no expert annotation needed)
+
+`src/naranjo/cases.edn` holds 12 synthetic cases written *backwards*: the answer to each question was chosen first, then a narrative was written to fit, so the correct answers are known by construction. Where a question is genuinely ambiguous, more than one answer is accepted. Between them the cases cover every scoring answer, and they use varied styles: discharge summary, call-centre shorthand, consumer email, social media post.
+
+The **Benchmark** tab runs the selected model over all cases and reports:
+- accuracy per question,
+- the share of cases that land in the same category as the reference,
+- the mean score error,
+- how often the model's Yes/No quotes are actually in the text,
+- accuracy before and after the quote rule.
+
+**Your own test cases:** **Load your own…** reads a JSON or EDN file of cases in the browser. Nothing is uploaded, so the file can hold cases you can't publish, such as company cases or licensed corpora. The expected format is shown in the app.
+
+**Publishing results:** run the benchmark for each model and mode, click **Download JSON** for each run, then paste the run objects into the array in `public/data/results.json` and commit. Published runs appear in the "Runs compared" table for every visitor. **Copy as Markdown** gives a table for this README.
+
+**Adding cases:** add maps to `cases.edn`, with `:truth` mapping each question number to a vector of acceptable answers (the first is canonical). Read each narrative yourself to check it supports the answers.
+
+## Offline quality evaluation
+
+`eval/` runs the synthetic cases against any OpenAI-compatible local endpoint (llama.cpp's `llama-server`, Ollama, LM Studio). It uses the same `.cljc` scoring and prompt code as the app, plus [nbb](https://github.com/babashka/nbb) to run ClojureScript on Node without a build:
+
+```bash
+llama-server -m Qwen3.5-4B-Q4_K_M.gguf --jinja -c 4096 --cache-ram 256 --port 8080 &
+npx nbb --classpath src:eval eval/naranjo_eval.cljs --label Qwen3.5-4B --mode lean-chain
+npx nbb --classpath src:eval eval/summarise.cljs eval/results src/naranjo/cases.edn
+```
+
+See `eval/RESULTS.md` for the December 2026 results. In short: Qwen3.5 4B with the lean design (`src/naranjo/lean.cljc`) got 95–96% of answers right. The browser app uses the `lean-chain` form (questions as one conversation), which scored 95%, with every case in the right category.
+
+## Requirements
+
+A browser with WebGPU: recent Chrome or Edge on desktop is the most reliable. The default model downloads about 2–3.5 GB on first use. Without WebGPU, the examples and manual scoring still work.
+
+## Limitations
+
+- Naranjo was designed for clinical settings. In spontaneous reports, Q6–Q8 are usually Don't know, which pulls scores toward "possible". Many PV teams use WHO-UMC categories instead.
+- Benchmark cases are synthetic and tidier than real reports, so expect real-world accuracy to be lower.
+- Not a medical device. Not for clinical or regulatory decisions. Don't enter identifiable patient data.
+
+## Reference
+
+Naranjo CA, Busto U, Sellers EM, et al. A method for estimating the probability of adverse drug reactions. *Clin Pharmacol Ther.* 1981;30(2):239–245. Question wording in the app is paraphrased.

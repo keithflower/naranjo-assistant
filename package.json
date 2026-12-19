@@ -1,0 +1,19 @@
+{
+  "name": "naranjo-assistant",
+  "version": "0.2.0",
+  "private": true,
+  "description": "In-browser Naranjo ADR causality assistant using a local LLM (WebLLM). ClojureScript + Reagent.",
+  "scripts": {
+    "dev": "shadow-cljs watch app",
+    "release": "shadow-cljs release app",
+    "test": "shadow-cljs compile test && node out/test.js",
+    "serve": "python3 -m http.server 8000 --directory public"
+  },
+  "dependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "shadow-cljs": "3.6.0"
+  }
+}
