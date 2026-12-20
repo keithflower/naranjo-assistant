@@ -132,9 +132,15 @@
 
 (defn fatal-error?
   "Errors after which the engine can't be used again until the model is
-  reloaded (typically the GPU running out of memory)."
+  reloaded (typically the GPU running out of memory), or after which a cloud
+  API won't answer (bad key, no credit)."
   [msg]
-  (boolean (re-find #"(?i)disposed|device was lost|device lost|instance reference|out of memory" (str msg))))
+  (boolean (re-find #"(?i)disposed|device was lost|device lost|instance reference|out of memory|cloud api stopped" (str msg))))
+
+(defn gpu-error?
+  "Is this fatal error a local GPU problem (rather than a cloud API one)?"
+  [msg]
+  (and (fatal-error? msg) (not (re-find #"(?i)cloud api stopped" (str msg)))))
 
 (defn- now [] (js/performance.now))
 

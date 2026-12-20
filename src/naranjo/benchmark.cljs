@@ -56,6 +56,7 @@
             :prefill-rate (mean (map :prefill-rate cases))
             :decode-rate (mean (map :decode-rate cases))
             :output-tokens-per-case (mean (map #(get-in % [:stats :output-tokens]) cases))
+            :cost-per-case (mean (map #(get-in % [:stats :cost-usd]) cases))
             :per-question (into {} (for [n ns] [n (share #(get-in % [:correct n]) cases)]))
             :cases cases})))
 
@@ -116,6 +117,7 @@
        :secsPerCase (:secs-per-case run) :secs (:secs run)
        :prefillTokensPerSec (:prefill-rate run) :decodeTokensPerSec (:decode-rate run)
        :outputTokensPerCase (:output-tokens-per-case run)
+       :costPerCaseUsd (:cost-per-case run)
        :perQuestion (into {} (for [[n v] (:per-question run)] [(qkey n) v]))
        :cases (for [c (:cases run)]
                 {:id (:id c) :title (:title c)
@@ -133,6 +135,7 @@
      :prefill-rate (m "prefillTokensPerSec") :decode-rate (m "decodeTokensPerSec")
      :accuracy (m "accuracy") :category-agreement (m "categoryAgreement")
      :mean-abs-score-error (m "meanAbsScoreError") :secs-per-case (m "secsPerCase")
+     :cost-per-case (m "costPerCaseUsd")
      :per-question (into {} (for [[k v] (m "perQuestion")
                                   :let [n (js/parseInt (subs k 1))]
                                   :when (not (js/isNaN n))]
@@ -149,15 +152,23 @@
 (defn fixed1 [x] (if (number? x) (.toFixed x 1) "–"))
 (defn fixed0 [x] (if (number? x) (.toFixed x 0) "–"))
 
+(defn usd
+  "Dollar amount: more decimals for small sums."
+  [x]
+  (cond (not (number? x)) "–"
+        (< x 0.01) (str "$" (.toFixed x 4))
+        (< x 1) (str "$" (.toFixed x 3))
+        :else (str "$" (.toFixed x 2))))
+
 (defn history-markdown [runs]
   (let [ns (map :n core/questions-for-model)
         qs (map #(str "Q" %) ns)]
     (str/join "\n"
               (concat
-               [(str "| Model | Test set | Cases | Correct | Category | Score err | " (str/join " | " qs) " | s/case | Decode tok/s |")
-                (str "|---|---|---|---|---|---|" (str/join "|" (repeat (count qs) "---")) "|---|---|")]
+               [(str "| Model | Test set | Cases | Correct | Category | Score err | " (str/join " | " qs) " | s/case | Decode tok/s | $/case |")
+                (str "|---|---|---|---|---|---|" (str/join "|" (repeat (count qs) "---")) "|---|---|---|")]
                (for [r runs]
                  (str "| " (:model r) " | " (or (:set r) "built-in") " | " (:n-cases r) " | " (pct (:accuracy r))
                       " | " (pct (:category-agreement r)) " | " (fixed1 (:mean-abs-score-error r)) " | "
                       (str/join " | " (map #(pct (get-in r [:per-question %])) ns))
-                      " | " (fixed0 (:secs-per-case r)) " | " (fixed0 (:decode-rate r)) " |"))))))
+                      " | " (fixed0 (:secs-per-case r)) " | " (fixed0 (:decode-rate r)) " | " (usd (:cost-per-case r)) " |"))))))

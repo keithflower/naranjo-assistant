@@ -81,7 +81,7 @@ h2 { font-size: 1.05rem; font-weight: 650; }
 .mode-toggle label + label { border-left: 1px solid var(--border); }
 .mode-toggle input { accent-color: var(--accent); margin: 0; }
 
-select, input[type="text"], textarea {
+select, input[type="text"], input[type="password"], input[type="url"], textarea {
   font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px;
 }
 select:focus, input:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -230,3 +230,19 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .test-set pre { font-family: var(--mono); font-size: 0.78rem; background: var(--surface-2); padding: 8px 10px; border-radius: 6px; overflow-x: auto; white-space: pre; }
 label.btn { display: inline-block; }
 label.btn.disabled { opacity: 0.5; pointer-events: none; }
+
+/* Cloud models */
+.privacy-pill.cloud { background: var(--warn-bg); color: var(--warn-ink); }
+.cloud-panel { padding-top: 4px; padding-bottom: 12px; }
+.cloud-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.cloud-fields.three { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr); }
+.cloud-fields select { font-weight: 400; font-size: 0.95rem; width: 100%; min-width: 0; }
+.cloud-options { display: flex; flex-direction: column; gap: 4px; }
+label.check { display: flex; gap: 8px; align-items: flex-start; font-size: 0.88rem; cursor: pointer; }
+label.check input { margin-top: 3px; flex: none; }
+.cloud-notice { margin-top: 8px; padding: 8px 12px; border-left: 3px solid var(--warn-ink); background: var(--warn-bg); color: var(--warn-ink); border-radius: 4px; font-size: 0.88rem; }
+.cloud-notice p { margin: 0 0 6px; }
+.cloud-notice a, .cloud-notice code { color: inherit; }
+@media (max-width: 700px) {
+  .cloud-fields, .cloud-fields.three { grid-template-columns: 1fr; gap: 0; }
+}

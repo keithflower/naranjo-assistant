@@ -13,6 +13,7 @@
 
 (defn add-call
   "Add one call's usage (OpenAI-style, with WebLLM's :extra timings) to stats.
+  Cloud engines add :cost_usd, summed into :cost-usd (absent for local models).
   prompt_tokens is the number of tokens actually read in that call (WebLLM
   excludes tokens reused from the previous turn)."
   [stats usage ms]
@@ -31,7 +32,9 @@
         (update :output-tokens + ot)
         (update :prefill-s + pf-s)
         (update :decode-s + dc-s)
-        (update :ms + (or (number-or-nil ms) 0)))))
+        (update :ms + (or (number-or-nil ms) 0))
+        (cond-> (number-or-nil (:cost_usd usage))
+          (update :cost-usd (fnil + 0) (:cost_usd usage))))))
 
 (defn rates
   "{:prefill tokens/s reading, :decode tokens/s writing}, or nil where unknown."

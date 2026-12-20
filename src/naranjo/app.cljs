@@ -1,5 +1,6 @@
 (ns naranjo.app
   (:require [clojure.string :as str]
+            [cljs.reader :as reader]
             [goog.object :as gobj]
             [promesa.core :as p]
             [reagent.core :as r]
@@ -13,6 +14,8 @@
             [naranjo.casefile :as casefile]
             [naranjo.envinfo :as envinfo]
             [naranjo.stats :as stats]
+            [naranjo.cloud :as cloud]
+            [naranjo.cloud-engine :as cloud-engine]
             [naranjo.cases :as cases]))
 
 (def mock? (.has (js/URLSearchParams. js/location.search) "mock"))
@@ -27,6 +30,14 @@
            :model-status {:text "No model loaded" :progress nil}
            :loaded? false
            :loading? false
+           ;; where case text goes: {:kind :local} or {:kind :anthropic|:openai :url ...}
+           :active {:kind :local}
+           :cloud {:anthropic {:model cloud/default-claude-model :key ""}
+                   :openai {:base-url "" :model "" :key ""}
+                   :remember? false
+                   :reasoning? false
+                   ;; destinations (hosts) the user has confirmed, for this session only
+                   :acked #{}}
            :tab :assess
            :input {:drug "" :event "" :narrative ""}
            :example-id nil
@@ -48,7 +59,8 @@
                    :local [] :published [] :copied? false
                    :custom nil}}))
 
-(defonce engine (atom nil))
+(defonce engine (atom nil))        ; the active engine
+(defonce local-engine (atom nil))  ; kept so switching back to a local model reuses it
 (defonce stop? (atom false))
 (defonce prebuilt (atom nil))
 (defonce adapter (atom nil))
@@ -64,14 +76,14 @@
 (defn detect-gpu []
   (if-not (exists? js/navigator.gpu)
     (p/resolved {:ok? false :f16? false
-                 :reason "This browser doesn't support WebGPU, so the model can't run here. Use a recent version of Chrome or Edge on a desktop or laptop. You can still load the examples and score cases by hand."})
+                 :reason "This browser doesn't support WebGPU, so the model can't run here. Use a recent version of Chrome or Edge on a desktop or laptop. You can still use a cloud model, or load the examples and score cases by hand."})
     (-> (.requestAdapter (.-gpu js/navigator))
         (p/then (fn [^js a]
                   (if a
                     (do (reset! adapter a)
                         {:ok? true :f16? (.has (.-features a) "shader-f16")})
                     {:ok? false :f16? false
-                     :reason "WebGPU is available but no suitable GPU was found. You can still load the examples and score cases by hand."})))
+                     :reason "WebGPU is available but no suitable GPU was found. You can still use a cloud model, or load the examples and score cases by hand."})))
         (p/catch (fn [e] {:ok? false :f16? false :reason (str "WebGPU failed to start: " (err-text e))})))))
 
 (defn model-options
@@ -97,22 +109,115 @@
   (swap! state
          (fn [s]
            (let [ids (set (map :id (concat (:curated opts) (:others opts))))
-                 default (prompts/model-id-for prompts/default-base (get-in s [:gpu :f16?]))]
+                 default (prompts/model-id-for prompts/default-base (get-in s [:gpu :f16?]))
+                 keep? (or (ids (:model-id s)) (cloud/cloud-id? (:model-id s)))]
              (assoc s
                     :model-options opts
-                    :model-id (if (ids (:model-id s)) (:model-id s) default))))))
+                    :model-id (if keep? (:model-id s) default))))))
 
 (defn- model-record [id]
   (first (filter #(= id (:model_id %)) @prebuilt)))
 
+;; ================================================================== cloud settings
+
+(def cloud-store-key "naranjo-cloud-v1")
+
+(defn- save-cloud!
+  "Remember cloud settings. Keys are stored only if the user asked."
+  []
+  (try
+    (let [{:keys [anthropic openai remember?]} (:cloud @state)
+          strip (fn [m] (if remember? m (dissoc m :key)))]
+      (.setItem js/localStorage cloud-store-key
+                (pr-str {:anthropic (strip anthropic) :openai (strip openai) :remember? remember?})))
+    (catch :default e (js/console.warn "Could not save settings" e))))
+
+(defn- load-cloud! []
+  (try
+    (when-let [saved (some-> (.getItem js/localStorage cloud-store-key) reader/read-string)]
+      (swap! state update :cloud
+             (fn [c] (-> c
+                         (update :anthropic merge (select-keys (:anthropic saved) [:model :key]))
+                         (update :openai merge (select-keys (:openai saved) [:base-url :model :key]))
+                         (assoc :remember? (boolean (:remember? saved)))))))
+    (catch :default e (js/console.warn "Could not read saved settings" e))))
+
+(defn set-cloud! [path v]
+  (swap! state assoc-in (into [:cloud] path) v)
+  (save-cloud!))
+
+(defn forget-keys! []
+  (swap! state #(-> % (assoc-in [:cloud :anthropic :key] "") (assoc-in [:cloud :openai :key] "")
+                    (assoc-in [:cloud :remember?] false)))
+  (save-cloud!))
+
+(defn local-model-id
+  "The selected local model, or the default when a cloud model is selected."
+  []
+  (let [{:keys [model-id gpu]} @state]
+    (if (cloud/cloud-id? model-id)
+      (prompts/model-id-for prompts/default-base (:f16? gpu))
+      model-id)))
+
 ;; ================================================================== model
 
+(defn- destination
+  "Host that case text would be sent to for this provider."
+  [provider cfg]
+  (if (= provider :anthropic)
+    (cloud/host-of cloud/anthropic-url)
+    (cloud/host-of (get-in cfg [:openai :base-url]))))
+
+(defn- cloud-problem
+  "Why a cloud connection can't be attempted yet, or nil."
+  [provider {:keys [anthropic openai acked] :as cfg}]
+  (cond
+    (not (contains? acked (destination provider cfg)))
+    (if (and (= provider :openai) (str/blank? (:base-url openai)))
+      "Enter the server address."
+      "Tick the box under the notice first.")
+    (and (= provider :anthropic) (str/blank? (:key anthropic))) "Enter your Anthropic API key."
+    (and (= provider :openai) (str/blank? (:base-url openai))) "Enter the server address."
+    (and (= provider :openai) (not (re-find #"(?i)^https?://" (str/trim (:base-url openai)))))
+    "The server address should start with https:// (or http:// for a server on this computer)."
+    (and (= provider :openai) (str/blank? (:model openai))) "Enter the model ID."))
+
+(defn- connect-cloud! [provider]
+  (let [{:keys [anthropic openai reasoning?] :as cfg} (:cloud @state)]
+    (if-let [problem (cloud-problem provider cfg)]
+      (do (swap! state assoc :model-status {:text problem :progress nil})
+          (p/resolved false))
+      (let [eng (case provider
+                  :anthropic (cloud-engine/anthropic-engine {:api-key (str/trim (:key anthropic)) :reasoning? reasoning?})
+                  :openai (cloud-engine/openai-engine {:base-url (:base-url openai) :api-key (str/trim (:key openai))}))
+            model (case provider :anthropic (:model anthropic) :openai (str/trim (:model openai)))
+            url (case provider :anthropic cloud/anthropic-url :openai (cloud/normalise-base-url (:base-url openai)))]
+        (swap! state assoc :loading? true :loaded? false :model-status {:text "Connecting…" :progress nil})
+        (-> (llm/load! eng model (fn [{:keys [text]}] (swap! state assoc :model-status {:text text :progress nil})))
+            (p/then (fn [_]
+                      (reset! engine eng)
+                      (swap! state assoc :loaded? true :loading? false
+                             :active {:kind provider :url url}
+                             :model-status {:text (str "Connected: " (llm/current-model eng)
+                                                       (when (= provider :anthropic) " · billed to your API account"))
+                                            :progress nil})
+                      true))
+            (p/catch (fn [e]
+                       (js/console.error e)
+                       (swap! state assoc :loading? false
+                              :model-status {:text (str/replace (err-text e) cloud/stop-prefix "") :progress nil})
+                       false)))))))
+
 (defn load-model!
-  "Load the selected model. Returns a promise that resolves to true when ready."
+  "Load the selected model (or connect to the selected cloud provider).
+  Returns a promise that resolves to true when ready."
   []
   (let [{:keys [loading? model-id gpu]} @state]
     (cond
       loading? (p/resolved false)
+
+      (cloud/cloud-id? model-id)
+      (connect-cloud! (cloud/provider-of model-id))
 
       (and (not mock?) (not (:ok? gpu)))
       (do (swap! state assoc :model-status {:text "WebGPU isn't available in this browser, so no model can be loaded." :progress nil})
@@ -121,8 +226,10 @@
       :else
       (do
         (swap! state assoc :loading? true :loaded? false :model-status {:text "Starting…" :progress 0})
-        (when-not @engine
-          (reset! engine (if mock? (llm/mock-engine cases/cases) (llm/webllm-engine))))
+        (when-not @local-engine
+          (reset! local-engine (if mock? (llm/mock-engine cases/cases) (llm/webllm-engine))))
+        (reset! engine @local-engine)
+        (swap! state assoc :active {:kind :local})
         (-> (llm/load! @engine model-id
                        (fn [{:keys [progress text]}]
                          (swap! state assoc :model-status {:text text :progress progress})))
@@ -148,7 +255,7 @@
          :pending #{} :status "" :editing? true :hot nil :hot-rows #{} :explaining #{}))
 
 (defn load-example! [id]
-  (if-let [c (cases/case-by-id id)]
+  (if-let [c (cases/example-by-id id)]
     (do (reset-results!)
         (swap! state assoc :example-id id
                :input (select-keys c [:drug :event :narrative])))
@@ -186,11 +293,13 @@
                                :flags ["The label lookup failed (network or openFDA problem). Set Q1 by hand."]})))))))
 
 (defn- stats-line [{:keys [calls wall-ms prompt-tokens output-tokens] :as st}]
+  ;; for cloud models the time includes the network and there are no tok/s figures
   (let [{:keys [prefill decode]} (stats/rates st)]
     (str (fmt0 (/ wall-ms 1000)) " s for the model's part · " calls " model call" (when (not= 1 calls) "s")
          " · " prompt-tokens " tokens read, " output-tokens " written"
          (when decode (str " · ~" (fmt0 decode) " tok/s writing"))
-         (when prefill (str ", ~" (fmt0 prefill) " tok/s reading")))))
+         (when prefill (str ", ~" (fmt0 prefill) " tok/s reading"))
+         (when-let [c (:cost-usd st)] (str " · ~" (bench/usd c) " (estimate)")))))
 
 (def gpu-lost-text
   "The model stopped working, usually because the GPU ran out of memory. Close other tabs and load the model again, or choose Qwen3.5 2B.")
@@ -198,7 +307,10 @@
 (defn- engine-lost! [msg]
   (js/console.error "Model engine lost:" msg)
   (swap! state assoc :loaded? false
-         :model-status {:text gpu-lost-text :progress nil}))
+         :model-status {:text (if (llm/gpu-error? msg)
+                                gpu-lost-text
+                                (str (str/replace msg cloud/stop-prefix "") " Fix this, then connect again."))
+                        :progress nil}))
 
 (defn run-assessment! []
   (let [{:keys [running? loading? loaded? input]} @state
@@ -293,7 +405,8 @@
     (p/resolved nil)))
 
 (defn run-checks! []
-  (let [{:keys [gpu model-id]} @state
+  (let [{:keys [gpu]} @state
+        model-id (local-model-id)
         rec (model-record model-id)
         hf (:model rec)
         lib-url (:model_lib rec)]
@@ -354,7 +467,7 @@
                       (:ok? gpu)
                       {:status :bad :text "WebGPU works, but the model files can't be downloaded from this network. Ask IT to allow huggingface.co, its download servers (*.hf.co) and raw.githubusercontent.com, or to host the files internally."}
                       :else
-                      {:status :bad :text "The model can't run in this browser: WebGPU isn't usable here. You can still score cases by hand."})]
+                      {:status :bad :text "A local model can't run in this browser: WebGPU isn't usable here. You can still use a cloud model, or score cases by hand."})]
         (swap! state assoc :check {:running? false :items items :summary summary})))))
 
 (defn check-report-text []
@@ -464,16 +577,106 @@
      (when (and (not mock?) (:reason gpu) (not (:ok? gpu)))
        [:div.banner.banner-warn (:reason gpu)])]))
 
+(defn privacy-text
+  "Where case text goes with the active engine: [css-class label tooltip]."
+  [{:keys [kind url]}]
+  (case kind
+    :anthropic ["cloud" "Cloud model: case text is sent to Anthropic"
+                "The Claude model runs on Anthropic's servers. Case text, drug and event are sent there with your API key. Only the drug name is sent to openFDA for the label lookup."]
+    :openai (if (cloud/local-url? url)
+              ["local" (str "Your own server: case text goes to " (cloud/host-of url))
+               "The model runs on a server on this computer. Only the drug name is sent to openFDA for the label lookup."]
+              ["cloud" (str "Cloud model: case text is sent to " (cloud/host-of url))
+               "The model runs on that server. Case text, drug and event are sent there. Only the drug name is sent to openFDA for the label lookup."])
+    ["local" "Runs locally: case text never leaves your device"
+     "The model runs on your device via WebGPU. Only the drug name is sent to openFDA for the label lookup."]))
+
 (defn site-header []
-  [:header.site-header
-   [:div.wrap.header-inner
-    [:div
-     [:h1 "Naranjo Assistant"]
-     [:p.tagline "Adverse drug reaction causality scoring with a language model that runs in your browser"]]
-    [:span.privacy-pill {:title "The model runs on your device via WebGPU. Only the drug name is sent to openFDA for the label lookup."}
-     [:svg {:view-box "0 0 20 20" :width 14 :height 14 :aria-hidden true}
-      [:path {:fill "currentColor" :d "M10 1.5 3 4.5v5c0 4.3 2.9 7.9 7 9 4.1-1.1 7-4.7 7-9v-5l-7-3Zm0 2.2 5 2.1v3.7c0 3.2-2.1 6-5 7-2.9-1-5-3.8-5-7V5.8l5-2.1Z"}]]
-     "Runs locally: case text never leaves your device"]]])
+  (let [[cls label tip] (privacy-text (:active @state))]
+    [:header.site-header
+     [:div.wrap.header-inner
+      [:div
+       [:h1 "Naranjo Assistant"]
+       [:p.tagline "Adverse drug reaction causality scoring with a language model that runs in your browser"]]
+      [:span#privacy-pill.privacy-pill {:class cls :title tip}
+       [:svg {:view-box "0 0 20 20" :width 14 :height 14 :aria-hidden true}
+        [:path {:fill "currentColor" :d "M10 1.5 3 4.5v5c0 4.3 2.9 7.9 7 9 4.1-1.1 7-4.7 7-9v-5l-7-3Zm0 2.2 5 2.1v3.7c0 3.2-2.1 6-5 7-2.9-1-5-3.8-5-7V5.8l5-2.1Z"}]]
+       label]]]))
+
+(defn- checkbox [id checked? on-change & label]
+  (into [:label.check {:for id}
+         [:input {:id id :type "checkbox" :checked (boolean checked?)
+                  :on-change #(on-change (.. % -target -checked))}]]
+        label))
+
+(defn cloud-panel [provider]
+  (let [{:keys [anthropic openai remember? reasoning? acked] :as cfg} (:cloud @state)
+        dest (destination provider cfg)
+        ack? (contains? acked dest)
+        loading? (:loading? @state)
+        local? (and (= provider :openai) (cloud/local-url? (:base-url openai)))
+        host (if (= provider :anthropic) "Anthropic" (or (cloud/host-of (:base-url openai)) "that server"))
+        site js/location.host]
+    [:div.wrap.cloud-panel
+     (case provider
+       :anthropic
+       [:div.cloud-fields
+        [:label.field [:span "Claude model"]
+         [:select#claude-model {:value (:model anthropic) :disabled loading?
+                                :on-change #(set-cloud! [:anthropic :model] (target-value %))}
+          (for [{:keys [id label note]} cloud/claude-models]
+            ^{:key id}
+            [:option {:value id}
+             (str label " (" note "; " (cloud/cents (cloud/estimate-per-case id reasoning?)) " per case)")])]]
+        [:label.field [:span "Anthropic API key"]
+         [:input#cloud-key {:type "password" :auto-complete "off" :spell-check false :placeholder "sk-ant-…"
+                            :value (:key anthropic) :disabled loading?
+                            :on-change #(set-cloud! [:anthropic :key] (target-value %))}]]]
+       :openai
+       [:div.cloud-fields.three
+        [:label.field [:span "Server address"]
+         [:input#cloud-url {:type "url" :list "cloud-url-examples" :placeholder "https://openrouter.ai/api/v1"
+                            :value (:base-url openai) :disabled loading?
+                            :on-change #(set-cloud! [:openai :base-url] (target-value %))}]
+         [:datalist#cloud-url-examples
+          [:option {:value "https://openrouter.ai/api/v1"} "OpenRouter"]
+          [:option {:value "http://localhost:11434/v1"} "Ollama on this computer"]
+          [:option {:value "http://localhost:1234/v1"} "LM Studio on this computer"]]]
+        [:label.field [:span "Model ID"]
+         [:input#cloud-model {:type "text" :auto-complete "off" :spell-check false :placeholder "e.g. qwen3.5:4b"
+                              :value (:model openai) :disabled loading?
+                              :on-change #(set-cloud! [:openai :model] (target-value %))}]]
+        [:label.field [:span "API key" [:span.muted " (if the server needs one)"]]
+         [:input#cloud-key {:type "password" :auto-complete "off" :spell-check false
+                            :value (:key openai) :disabled loading?
+                            :on-change #(set-cloud! [:openai :key] (target-value %))}]]])
+     [:div.cloud-options
+      [checkbox "cloud-remember" remember?
+       (fn [v] (if v (set-cloud! [:remember?] true) (forget-keys!)))
+       "Remember the key in this browser"]
+      (when (= provider :anthropic)
+        [checkbox "cloud-reasoning" reasoning?
+         (fn [v] (set-cloud! [:reasoning?] v))
+         "Let the model reason before answering (slower, costs more; off keeps the same lean prompts as the local models)"])]
+     (when remember?
+       [:div.flag "The key is saved unencrypted in this browser's storage, which every page on "
+        [:strong site] " can read (on GitHub Pages, that's all of this account's sites). "
+        "Use a key made just for this, with a low spending limit, and untick the box to delete it."])
+     [:div.cloud-notice
+      (if local?
+        [:p "The model runs on a server on this computer, so case text stays on this device. "
+         "The server must allow requests from this page (for Ollama, set " [:code "OLLAMA_ORIGINS"] " to " [:code js/location.origin]
+         "), and the browser may ask permission to reach your local network."]
+        [:p [:strong "Case text, drug and event are sent to " host ". "]
+         (if (= provider :anthropic)
+           [:<> "API data isn't used to train models by default, and Anthropic deletes it within 30 days. Usage is billed to your API account ("
+            [:a {:href "https://console.anthropic.com" :target "_blank" :rel "noopener"} "console.anthropic.com"]
+            "), separately from any Claude chat plan. The key goes only to Anthropic, straight from this page."]
+           "Check that provider's terms on data use and retention. The key goes only to that server, straight from this page.")])
+      [checkbox "cloud-ack" ack? #(swap! state update-in [:cloud :acked] (if % conj disj) dest)
+       (if local?
+         "I understand"
+         "I'll only send synthetic or de-identified cases, or cases my organisation has approved for this service")]]]))
 
 (defn model-bar []
   (let [{:keys [model-options model-id model-status loading? loaded?]} @state
@@ -487,16 +690,23 @@
         [:optgroup {:label "Suggested"}
          (for [{:keys [id label]} (:curated model-options)]
            ^{:key id} [:option {:value id} label])]
+        [:optgroup {:label "Cloud (your own API key; case text leaves this device)"}
+         [:option {:value (cloud/provider-ids :anthropic)} "Claude (Anthropic API)…"]
+         [:option {:value (cloud/provider-ids :openai)} "OpenAI-compatible server (OpenRouter, Ollama, LM Studio…)…"]]
         (when (seq (:others model-options))
           [:optgroup {:label "All WebLLM models (not evaluated)"}
            (for [{:keys [id label]} (:others model-options)]
              ^{:key id} [:option {:value id} label])])]]
       [:button#load-btn.btn {:disabled loading? :on-click load-model!}
-       (if loaded? "Switch model" "Load model")]
+       (cond (cloud/cloud-id? model-id) (if loading? "Connecting…" "Connect")
+             loaded? "Switch model"
+             :else "Load model")]
       [:div.model-status
        [:div#model-status-text.muted text]
        (when (some? progress)
-         [:div.progress [:div.progress-fill {:style {:width (str (js/Math.round (* 100 progress)) "%")}}]])]]]))
+         [:div.progress [:div.progress-fill {:style {:width (str (js/Math.round (* 100 progress)) "%")}}]])]]
+     (when (cloud/cloud-id? model-id)
+       [cloud-panel (cloud/provider-of model-id)])]))
 
 (defn tabs []
   (let [tab (:tab @state)]
@@ -536,7 +746,7 @@
 (defn case-panel []
   (let [{:keys [input example-id editing? running? loading? loaded? status bench stats]} @state
         {:keys [drug event narrative]} input
-        ex (cases/case-by-id example-id)
+        ex (cases/example-by-id example-id)
         busy? (or running? loading? (:running? bench))]
     [:div.card
      [:div.card-head
@@ -544,7 +754,10 @@
       [:select#example-select {:aria-label "Load example" :value (or example-id "") :disabled running?
                                :on-change #(load-example! (target-value %))}
        [:option {:value ""} "Load an example…"]
-       (for [c cases/cases] ^{:key (:id c)} [:option {:value (:id c)} (:title c)])]]
+       [:optgroup {:label "Synthetic cases (with reference answers)"}
+        (for [c cases/cases] ^{:key (:id c)} [:option {:value (:id c)} (:title c)])]
+       [:optgroup {:label "Real reports from VAERS (no reference answers)"}
+        (for [c cases/real-cases] ^{:key (:id c)} [:option {:value (:id c)} (:title c)])]]]
      [:div.row-2
       [:label.field [:span "Suspect drug"]
        [:input#drug {:type "text" :placeholder "e.g. atorvastatin" :auto-complete "off" :value drug
@@ -574,7 +787,12 @@
      [:p#assess-status.muted.small status]
      (when stats [:p#assess-stats.muted.small (stats-line stats)])
      (when ex
-       [:div.note [:strong (:style ex) "."] " " (:note ex)])]))
+       [:div.note [:strong (:style ex) "."] " " (:note ex)
+        (when-let [vid (get-in ex [:source :vaers-id])]
+          [:div.small.muted {:style {:margin-top "6px"}}
+           "Source: US Vaccine Adverse Event Reporting System, VAERS ID " vid
+           " (public domain; text as reported, unedited). VAERS reports are unverified, and a report doesn't mean the vaccine caused the event. "
+           [:a {:href (cases/vaers-url vid) :target "_blank" :rel "noopener"} "VAERS data"]])])]))
 
 (defn score-card []
   (let [{:keys [answers]} @state
@@ -764,7 +982,9 @@
                    [(bench/fixed1 (:mean-abs-score-error run)) "Mean score error (points)"]
                    [(pct (:cited-rate run)) "Yes/No answers citing a sentence"]
                    [(str (bench/fixed0 (:secs-per-case run)) " s") "Per case"]
-                   [(bench/fixed0 (:decode-rate run)) "Tokens/s writing"]]]
+                   (if (:cost-per-case run)
+                     [(bench/usd (:cost-per-case run)) "Cost per case (estimate)"]
+                     [(bench/fixed0 (:decode-rate run)) "Tokens/s writing"])]]
         ^{:key k} [:div.metric [:div.v v] [:div.k k]])]
      [:p.small.muted "Before the evidence rule the model's own answers were " (pct (:raw-accuracy run))
       " correct; after it, " (pct (:accuracy run)) ". Q6 and Q7 are answered by rule when the narrative mentions no placebo or drug level."]
@@ -812,7 +1032,7 @@
         [:thead
          [:tr [:th "Model"] [:th "Test set"] [:th "Source"] [:th.num "Correct"] [:th.num "Category"] [:th.num "Score err"]
           (for [n qns] ^{:key n} [:th.num (str "Q" n)])
-          [:th.num "s/case"] [:th.num "tok/s"]]]
+          [:th.num "s/case"] [:th.num "tok/s"] [:th.num "$/case"]]]
         [:tbody
          (for [[i r] (map-indexed vector runs)]
            ^{:key i}
@@ -825,7 +1045,8 @@
             (for [n qns :let [x (get-in r [:per-question n])]]
               ^{:key n} [:td.acc-cell {:style (shade x)} (pct x)])
             [:td.num (bench/fixed0 (:secs-per-case r))]
-            [:td.num (bench/fixed0 (:decode-rate r))]])]]])))
+            [:td.num (bench/fixed0 (:decode-rate r))]
+            [:td.num (if (:cost-per-case r) (bench/usd (:cost-per-case r)) "–")]])]]])))
 
 (defn case-list []
   [:div
@@ -938,9 +1159,34 @@
       " A Yes or No that cites no sentence is set to Don't know and flagged."]
      [:li [:strong "Q1 comes from the FDA label."]
       " \"Previous conclusive reports\" can't be judged from a narrative, so the app searches the drug's label on openFDA, with the model suggesting label-style synonyms for the event."]
-     [:li [:strong "Everything runs locally."]
+     [:li [:strong "By default, everything runs locally."]
       " The model is downloaded once and runs on your GPU through "
       [:a {:href "https://github.com/mlc-ai/web-llm"} "WebLLM"] ". Only the drug name is sent to openFDA."]]
+    [:h2 "Cloud models (optional)"]
+    [:p "For comparison, the app can also use Claude through the Anthropic API, or any OpenAI-compatible server (OpenRouter, a company gateway, or Ollama or LM Studio on your own computer). "
+     "You bring your own API key; calls go straight from this page to the provider, and the label at the top of the page shows where case text is going. "
+     "By default cloud models get the same lean prompts as the local ones, so benchmark results are comparable; for Claude you can let the model reason first."]
+    [:ul
+     [:li "Only send synthetic or de-identified cases, or cases your organisation has approved for that service."]
+     [:li "The key is kept in memory and forgotten when you close the tab, unless you choose to remember it. A remembered key is readable by every page on this site's domain, so use a dedicated key with a spending limit."]
+     [:li "Claude cost is roughly 0.1¢ (Haiku) to 2¢ (Sonnet) per case with lean prompts; the app shows an estimate after each case."]]
+    [:h2 "Models and licences"]
+    [:div.table-scroll
+     [:table
+      [:thead [:tr [:th "Model"] [:th "Made by"] [:th "Licence"]]]
+      [:tbody
+       (for [[m who lic] [["Qwen3.5 4B, 2B, 9B; Qwen3 4B, 8B" "Alibaba (Qwen)" "Apache 2.0"]
+                          ["Llama 3.2 3B" "Meta" "Llama 3.2 Community License (custom: attribution, acceptable use policy, separate licence above 700 million monthly users)"]
+                          ["Phi-3.5 mini" "Microsoft" "MIT"]
+                          ["Other WebLLM models" "Various" "Varies: check each model card"]
+                          ["Claude models" "Anthropic" "Used as a service under Anthropic's commercial terms"]]]
+         ^{:key m} [:tr [:td m] [:td who] [:td lic]])]]]
+    [:p.small.muted "The browser builds come from the MLC project and carry the original model's licence. Details and sources in "
+     [:code "MODEL-LICENSES.md"] " in the repository. Not legal advice."]
+    [:h2 "Real-world examples"]
+    [:p "The examples menu includes six reports from the US Vaccine Adverse Event Reporting System (VAERS), which is public-domain US government data. "
+     "They have no reference answers, so they show how the app copes with real, messier text rather than measuring accuracy. "
+     "VAERS reports are unverified, and a report doesn't mean the vaccine caused the event."]
     [:h2 "Model choice"]
     [:p "In an offline evaluation on the 12 built-in cases (see " [:code "eval/RESULTS.md"] " in the repository), Qwen3.5 4B answered 96% of questions correctly, including every alternative-cause question (Q5). "
      "Qwen3.5 2B answered 83%, and its mistakes were mostly a cautious Don't know, so it's the fallback for machines short of memory. "
@@ -956,7 +1202,7 @@
      [:li "Small models make mistakes. A common one is reading \"not restarted\" as No on Q4 instead of Don't know. Review every answer."]
      [:li "Not a medical device and not for clinical or regulatory decisions. Don't paste identifiable patient information."]]
     [:h2 "Requirements"]
-    [:p "A browser with WebGPU (recent Chrome or Edge on desktop is the most reliable) and access to the model files on Hugging Face. The recommended model is a download of about 2.5–4 GB, cached after the first visit. The \"Will it run here?\" tab checks all of this. Without WebGPU you can still load the examples and score cases by hand."]
+    [:p "For local models: a browser with WebGPU (recent Chrome or Edge on desktop is the most reliable) and access to the model files on Hugging Face. The recommended model is a download of about 2.5–4 GB, cached after the first visit. The \"Will it run here?\" tab checks all of this. Without WebGPU you can still use a cloud model, or load the examples and score cases by hand."]
     [:h2 "Source"]
     [:p "Written in ClojureScript with Reagent. The scale, scoring, sentence splitting, prompts, quote check and label search are plain " [:code ".cljc"] " functions, shared with the offline evaluation."]]])
 
@@ -986,6 +1232,7 @@
   (rdc/render @root [app]))
 
 (defn init []
+  (load-cloud!)
   (render)
   (swap! state assoc-in [:bench :local] (bench/load-local-runs))
   (p/let [pub (bench/load-published-runs)]

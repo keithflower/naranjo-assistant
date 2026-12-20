@@ -1,0 +1,65 @@
+;; Real-world example narratives from the US Vaccine Adverse Event Reporting System (VAERS).
+;; VAERS data is published by the US government (CDC/FDA) and is in the public domain.
+;; Text taken verbatim from the SYMPTOM_TEXT field via the Hugging Face dataset
+;; chrisvoncsefalvay/vaers-outcomes (test split); check any report against the official
+;; VAERS data files (https://vaers.hhs.gov/data.html) using its VAERS ID.
+;;
+;; These have NO reference answers: they are for trying the app on real text, not for
+;; scoring it. :note is our own pointer for reviewers, not part of the report.
+;; VAERS reports are unverified: anyone can submit one, and a report does not mean the
+;; vaccine caused the event.
+[
+ {:id "vaers-755373"
+  :title "VAERS: Shingrix, fever after both doses"
+  :style "Real VAERS report"
+  :source {:name "VAERS" :vaers-id 755373}
+  :drug "SHINGRIX"
+  :event "fever"
+  :narrative "This case was reported by a pharmacist via call center representative and described the occurrence of chills in a 66-year-old male patient who received SHINGRIX for prophylaxis. Previously administered products included SHINGRIX with an associated reaction of pyrexia (received 1st dose on 21st February 2018, experienced chills and lethargy, for tolerance see case US2018GSK111503). On 30th May 2018, the patient received the 2nd dose of SHINGRIX. On an unknown date, less than a month after receiving SHINGRIX, the patient experienced chills, lethargy and fever. Rechallenge with SHINGRIX was positive. On an unknown date, the outcome of the chills, lethargy and fever were unknown. It was unknown if the reporter considered the chills, lethargy and fever to be related to SHINGRIX. Additional details were provided as follows: The patient received the SHINGRIX vaccine after lunch. The patient experienced low fever. The patient's symptoms were less severe as compared to the same events which occurred after the first dose of SHINGRIX. The suspect vaccine lot number and expiry date was not available. This case is one of the 5 cases, reported by the same reporter."
+  :note "Look at Q4 and Q9: the report says the same symptoms followed the first dose and recurred after the second (a positive rechallenge). Timing and outcome are vague, as is typical of call-centre reports."}
+
+ {:id "vaers-242117"
+  :title "VAERS: Pneumovax 23, cellulitis at the injection site"
+  :style "Real VAERS report"
+  :source {:name "VAERS" :vaers-id 242117}
+  :drug "PNEUMOVAX 23"
+  :event "cellulitis"
+  :narrative "Information has been received from a certified medical assistant concerning a 75 year old retired white female with chronic obstructive pulmonary disease, hypertension, and Ca++ Granuloma LUL, who on Jun 02 2004 was vaccinated IM with a 0.5ml third dose of pneumococcal 23v polysaccharide vaccine (lot 648139/0009P). It was noted that the patient received a dose of pneumococcal 23v polysaccharide vaccine in both 1991 and 1998, and had no reaction at that time. On June 02 2004 the patient developed cellulitis, It was noted that the patient experienced a local reaction within an hour of injection and developed cellulitis in the arm, The patient was seen again on June 03 2004 and is currently being treated with oral antibiotic therapy. Additional information is expected."
+  :note "Onset within an hour of the injection (Q2). Two earlier doses caused no reaction (relevant to Q9). The patient has several chronic conditions, but none is an obvious alternative cause for a reaction at the injection site."}
+
+ {:id "vaers-415865"
+  :title "VAERS: influenza vaccine, Guillain-Barr\u00e9 syndrome"
+  :style "Real VAERS report"
+  :source {:name "VAERS" :vaers-id 415865}
+  :drug "influenza vaccine"
+  :event "Guillain-Barre syndrome"
+  :narrative "Pt a 67 year old male received flu vaccine along with yellow fever and tetanus vaccines on 11/4/2010.  He developed a sore throat initially and URTI with productive cough that lasted 10 days and started 2 days following the vaccines.  Pt was admitted 11/30/2010 with shoulder pain (initial symptom), increased weakness, unsteady gait, bilateral leg and arm numbness.  LP showed CSF had elevated protein levels at 125 mg/dL without increased WBC and Guillain Barre Syndrome was suspected.  Pt received IVIG 0.4 g/kg x 5 days starting 12/2/2010.  EMG results 12/3/2010 showed prolonged F waves which are also indicative of GBS.  Pt's symptoms progressed while inpatient to facial paralysis and respiratory symptoms along with increasing weakness and inability to ambulate.  Symptoms began improving 12/6/2010 and transferred 12/9/2010 for rehab where he was discharged 12/29/2010.  At time of d/c was able to perform ADLs with little to no assistance."
+  :note "A good test of Q5: two other vaccines were given the same day, and an upper respiratory infection preceded the symptoms. Infections are a well-known trigger of Guillain-Barr\u00e9 syndrome. CSF protein and EMG findings are objective evidence (Q10)."}
+
+ {:id "vaers-401668"
+  :title "VAERS: Boostrix, injection-site itching and redness"
+  :style "Real VAERS report"
+  :source {:name "VAERS" :vaers-id 401668}
+  :drug "BOOSTRIX"
+  :event "injection site pruritus"
+  :narrative "This case was reported by a healthcare professional and described the occurrence of injection site pruritus in a 62-year-old female subject who was vaccinated with BOOSTRIX (GlaxoSmithKline.  Concurrent medications included Olmesartan medoxomil.  On 31 March 2010 at 10:55 the subject received 1st dose of BOOSTRIX at 0.5 ml in the right arm.  On 2 April 2010, after vaccination with BOOSTRIX, the subject experienced injection site pruritus, injection site tenderness (level 1) and injection site redness.  It was also noted that when examining the subject's injection site, the site was 1/2 cm in size with induration.  At the time of reporting the events were improved."
+  :note "A simple local reaction, examined and measured by a professional (Q10). Note how awkward Q3 is for a vaccine: a single dose can't be 'discontinued', so Don't know is reasonable."}
+
+ {:id "vaers-474692"
+  :title "VAERS: Boostrix, nausea and feeling unwell"
+  :style "Real VAERS report"
+  :source {:name "VAERS" :vaers-id 474692}
+  :drug "BOOSTRIX"
+  :event "nausea"
+  :narrative "This case was reported by a pharmacist and described the occurrence of feeling unwell in a 81-year-old female subject who was vaccinated with BOOSTRIX (GlaxoSmithKline). Concurrent medications included Trazodone, Gabapentin and Omeprazole. On 10 April 2012 (noonish to 14:00) the subject received a dose of BOOSTRIX at 0.5 ml in the left arm. In April 2012, less than one week after vaccination with BOOSTRIX (on or before 12 April 2012), the subject experienced feeling unwell, nausea, heartburn, vomiting (x1) and tiredness. At the time of reporting the events were improved, but not resolved. It was reported that the subject was attempting to make an appointment with her physician regarding these symptoms. Follow-up information was received on 08 May 2012 via pharmacist. The subject was seen by a physician, who felt the reaction was no due to immunization. The subject was reported to have improved, no more nausea. At the time of the report no other details were provided."
+  :note "The patient's physician felt the reaction was not due to the vaccine, and she takes several other medicines. Expect a low score; watch whether the model treats those medicines as alternative causes."}
+
+ {:id "vaers-760658"
+  :title "VAERS: Shingrix, chickenpox-like rash (consumer report)"
+  :style "Real VAERS report"
+  :source {:name "VAERS" :vaers-id 760658}
+  :drug "SHINGRIX"
+  :event "rash"
+  :narrative "This case was reported by a consumer via call center representative and described the occurrence of varicella-like rash in a 51-year-old male patient who received SHINGRIX for prophylaxis. On an unknown date, the patient received SHINGRIX at an unknown dose. On an unknown date, 30 days after receiving SHINGRIX, the patient experienced varicella-like rash and pain. On an unknown date, the outcome of the varicella-like rash and pain were unknown. It was unknown if the reporter considered the varicella-like rash and pain to be related to SHINGRIX. Additional details were reported as follows: The reporter was not a healthcare professional. The patient received 1st dose of the new vaccine a little over 2 months ago. The patient's 1st injection was very little pain. Over a month after receiving the 1st dose the patient got a rash with chicken pox looking sores over part of his chest and one large chicken pox like mark on the waist. This case has been linked with case, reported by the same reporter for 2nd dose."
+  :note "A consumer report with vague timing ('over a month after'). The rash came a month after vaccination with no information on other causes, so expect several Don't know answers. Shingles itself is a possible alternative explanation."}
+]
