@@ -10,7 +10,7 @@ A demo that applies the **Naranjo adverse drug reaction probability scale** to a
 - **Built for slow hardware ("lean" design).**
   - The narrative's sentences are numbered, and answers cite sentence numbers rather than copying text: a few tokens per answer.
   - The questions are asked as one growing conversation, so WebLLM reads the narrative once and keeps it in its cache.
-  - Explanations are written only when the reviewer clicks **Explain**.
+  - Written reasoning is produced only when the reviewer clicks **Double-check** on an answer. That sends one more request: the model takes a fresh look at that answer (with what the answer means and any label findings), replies AGREE or DISAGREE, and gives two or three sentences of reasons. It never changes the answer. It's a second look by the same model, not the reasoning behind the original answer, so agreement is mild reassurance and disagreement, shown as a flag, is the useful signal.
   - Q6 (placebo) and Q7 (drug level) are answered Don't know by rule when the narrative mentions neither.
 - **Evidence rule.** A Yes or No that cites no valid sentence is set to Don't know and flagged. Cited sentences are highlighted in the narrative.
 - **Q1 from the FDA label.** "Previous conclusive reports" can't be judged from a narrative, so the app fetches the drug's label from [openFDA](https://open.fda.gov/apis/drug/label/) and searches its safety sections for the event, with the model suggesting label-style synonyms first.
@@ -40,7 +40,7 @@ src/naranjo/
   cloud_engine.cljs  Claude and OpenAI-compatible engines (fetch from the browser)
   casefile.cljs   reading private test-case files (JSON/EDN)
   reply.cljs      reading JSON out of a model reply
-  llm.cljs        WebLLM engine (+ mock engine), assessing a case, Explain
+  llm.cljs        WebLLM engine (+ mock engine), assessing a case, Double-check
   label_api.cljs  label lookups (openFDA, vaccine file) and PubMed/FAERS counts
   evidence.cljc   PubMed and FAERS query builders (context, not scored)
   benchmark.cljs  benchmark runner, run storage, JSON/Markdown export

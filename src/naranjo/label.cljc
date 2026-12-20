@@ -268,3 +268,14 @@
       []
       (or (some (fn [t] (seq (for [[hay l] indexed :when (t hay)] l))) tries)
           []))))
+
+(defn q5-context
+  "Reference text for Q5 when other products given are labelled for the event,
+  or nil. others: [{:drug :decision}] from the label lookup."
+  [others event]
+  (let [hits (for [{:keys [drug decision]} others :when (= :yes (:answer decision))] drug)]
+    (when (seq hits)
+      (str "The FDA label" (when (> (count hits) 1) "s") " of "
+           (str/join " and " hits) ", also given, list" (when (= 1 (count hits)) "s")
+           " \"" event "\" (or a closely related term). A product given at the same time "
+           "whose label lists this event can be an alternative cause."))))

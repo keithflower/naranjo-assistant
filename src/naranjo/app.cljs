@@ -348,6 +348,14 @@
                                 (str (str/replace msg cloud/stop-prefix "") " Fix this, then connect again."))
                         :progress nil}))
 
+(defn- question-context
+  "Reference text per question from the label lookup: for Q5, other products
+  given whose labels list the event."
+  []
+  (let [{:keys [label snapshot]} @state]
+    (when-let [c (label/q5-context (:others label) (str/trim (str (:event snapshot))))]
+      {5 c})))
+
 (defn run-assessment! []
   (let [{:keys [running? loading? loaded? input]} @state
         input (update-vals input str/trim)]
@@ -372,6 +380,7 @@
                 {:keys [stats sentences fatal]}
                 (llm/assess-case! eng input
                                   {:stop? stop?
+                                   :context (question-context)
                                    :on-answer (fn [n res]
                                                 (swap! state #(-> %
                                                                   (assoc-in [:answers n] (assoc res :model-answer (:answer res)))
@@ -403,9 +412,10 @@
     (when (and @engine (:loaded? @state) (not (:running? @state)))
       (swap! state update :explaining conj n)
       (-> (llm/explain! @engine snapshot sentences (core/question-by-n n)
-                        {:answer (or (:model-answer a) (:answer a)) :evidence (:evidence a)})
-          (p/then (fn [text] (swap! state assoc-in [:answers n :explanation] text)))
-          (p/catch (fn [e] (swap! state assoc-in [:answers n :explanation] (str "Couldn't get an explanation: " (err-text e)))))
+                        {:answer (or (:model-answer a) (:answer a)) :evidence (:evidence a)}
+                        (get (question-context) n))
+          (p/then (fn [r] (swap! state assoc-in [:answers n :explanation] r)))
+          (p/catch (fn [e] (swap! state assoc-in [:answers n :explanation] {:text (str "Couldn't double-check: " (err-text e)) :error? true})))
           (p/then (fn [_] (swap! state update :explaining disj n)))))))
 
 (defn stop! []
@@ -970,10 +980,21 @@
           ^{:key id} [:q (clip (by-id id "") 180)])])
      (for [[i f] (map-indexed vector flags)]
        ^{:key i} [:div.flag f])
-     (when explanation [:div.explanation explanation])
+     (when explanation
+       [:<>
+        (when (:disagrees? explanation)
+          [:div.flag "The double-check disagrees with this answer"
+           (when-let [sug (:suggested explanation)] (str " (it suggests " (core/answer-label sug) ")"))
+           ". Review it before relying on the score."])
+        [:div.explanation
+         (when-not (:error? explanation)
+           [:strong (if (:disagrees? explanation) "Double-check: disagrees. " "Double-check: agrees. ")])
+         (:text explanation)]])
      (when (and (> n 1) (some? model-answer) (not= source :rule) loaded? (not running?) (not explanation))
-       [:button.btn.btn-small.btn-ghost.explain-btn {:disabled (contains? explaining n) :on-click #(explain! n)}
-        (if (contains? explaining n) [:<> [:span.spinner] " Explaining…"] "Explain")])
+       [:button.btn.btn-small.btn-ghost.explain-btn
+        {:disabled (contains? explaining n) :on-click #(explain! n)
+         :title "Ask the model to take a fresh look at this answer and say whether the narrative supports it. It doesn't change the answer or the score."}
+        (if (contains? explaining n) [:<> [:span.spinner] " Double-checking…"] "Double-check")])
      (when (and ref (> n 1) (some? model-answer))
        (let [accepted (get-in ref [:truth n])
              ok? (boolean (some #{answer} accepted))]
@@ -1266,7 +1287,7 @@
      [:li [:strong "The model reads; code scores; the reviewer decides."]
       " For each question the model proposes Yes / No / Don't know and cites the numbered sentences it relied on. The score and category are calculated in code, and every answer can be changed."]
      [:li [:strong "Built for slow hardware."]
-      " The narrative is read once and the questions are asked as one conversation. Answers are a few tokens each (sentence numbers, not copied text), and explanations are written only when you click Explain. Q6 (placebo) and Q7 (drug level) are answered by rule when the narrative mentions neither."]
+      " The narrative is read once and the questions are asked as one conversation. Answers are a few tokens each (sentence numbers, not copied text), and nothing else is written. Click Double-check on any answer to have the model take a fresh look at it and say, with reasons, whether the narrative supports it. That's a second look by the same model, not its original reasoning: agreement is mild reassurance, disagreement is a reason to review. Q6 (placebo) and Q7 (drug level) are answered by rule when the narrative mentions neither."]
      [:li [:strong "Every answer must cite evidence."]
       " A Yes or No that cites no sentence is set to Don't know and flagged."]
      [:li [:strong "Q1 comes from the FDA label."]

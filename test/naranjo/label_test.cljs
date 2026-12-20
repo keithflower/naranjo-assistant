@@ -1,5 +1,6 @@
 (ns naranjo.label-test
   (:require [cljs.test :refer [deftest is testing]]
+            [clojure.string :as str]
             [naranjo.label :as label]))
 
 (def lipitor
@@ -118,3 +119,11 @@
   (is (label/vaccine-name? "tetanus vaccine"))
   (is (label/vaccine-name? "Tetanus toxoid"))
   (is (not (label/vaccine-name? "atorvastatin"))))
+
+(deftest q5-reference-text
+  (is (nil? (label/q5-context [] "GBS")))
+  (is (nil? (label/q5-context [{:drug "x" :decision {:answer :unknown}}] "GBS")))
+  (is (= "The FDA labels of yellow fever vaccine and tetanus vaccine, also given, list \"Guillain-Barre syndrome\" (or a closely related term). A product given at the same time whose label lists this event can be an alternative cause."
+         (label/q5-context [{:drug "yellow fever vaccine" :decision {:answer :yes}}
+                            {:drug "tetanus vaccine" :decision {:answer :yes}}] "Guillain-Barre syndrome")))
+  (is (str/includes? (label/q5-context [{:drug "ibuprofen" :decision {:answer :yes}}] "rash") "label of ibuprofen, also given, lists")))

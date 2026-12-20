@@ -61,3 +61,21 @@ On a machine with 8 GB of memory, start `llama-server` with `--cache-ram 256`. I
 - **12 cases is a small sample.** One case is about 8 percentage points of category agreement.
 - **The cases are synthetic, written by an AI.** Real narratives are messier.
 - **WebLLM builds differ slightly from GGUF builds,** and WebLLM's Qwen3.5 support is new. Speed and quality should be confirmed in the browser on a real work laptop.
+
+## Q5 and Explain, now called Double-check (December 2026)
+
+Prompted by a real VAERS report (flu vaccine given with yellow fever and tetanus vaccines, then an upper respiratory infection, then Guillain-Barré syndrome). Q5 was answered Yes (correct: two plausible alternative causes), but Explain argued against it and ended with "Answer: unknown".
+
+**Experiment: let the model use medical knowledge for Q5.** Added one guidance line allowing general knowledge of whether something *mentioned in the narrative* is a recognised cause of the event (`--q5-knowledge yes`). Qwen3.5 4B, lean-chain, 12 synthetic cases:
+
+| Variant | Correct | Category | Score err | Q5 | Q9 | Q10 |
+|---|---|---|---|---|---|---|
+| Current prompt | 95% | 100% | 0.3 | 92% | 83% | 83% |
+| + Q5 knowledge line | 95% | 100% | 0.3 | 92% | 83% | 83% |
+
+Identical answers on every case, and on the VAERS report (Yes both ways). **Not adopted:** no measurable benefit, and it adds tokens. The switch stays in the eval for testing on real cases.
+
+**What did change (in the app):**
+- When other products are listed and their FDA labels include the event, Q5 and Explain get that as reference information (marked as coming from labels, not the narrative). Single-drug prompts are unchanged.
+- Explain now states what the proposed answer *means*, using the question's own guidance line. Without this, Qwen3.5 4B misread Q5's reversed polarity (Yes = other causes exist): given the label context it replied DISAGREE while its reasoning supported Yes. With it, it agreed for the right reasons, and still disagreed when shown a wrong answer (Q5 = No).
+- Explain must start with AGREE or DISAGREE. A disagreement, including a stray trailing "Answer: …", is shown as a flag on the question instead of buried in the text.

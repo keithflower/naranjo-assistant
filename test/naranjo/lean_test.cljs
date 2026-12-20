@@ -76,3 +76,33 @@
     (is (clojure.string/includes? one "Suspect drug: influenza vaccine\nAdverse event"))
     (is (not (clojure.string/includes? one "Other drugs")))
     (is (clojure.string/includes? many "Suspect drug: influenza vaccine\nOther drugs or vaccines given (not the suspect): yellow fever vaccine, tetanus vaccine\nAdverse event"))))
+
+(deftest reference-context
+  (let [q5 (core/question-by-n 5)
+        plain (lean/question-prompt q5)
+        with (lean/question-prompt q5 {:context "The FDA label of yellow fever vaccine lists GBS."})]
+    (is (= plain (lean/question-prompt q5 {})) "no context: unchanged prompt")
+    (is (str/includes? with "Reference information (from FDA labels, not from the narrative; you may use it for this question):\nThe FDA label of yellow fever vaccine lists GBS.\n"))
+    (is (str/ends-with? with "\"answer\": \"yes\" | \"no\" | \"unknown\"}"))
+    (is (str/includes? (lean/question-prompt q5 {:q5-knowledge? true}) "general medical knowledge"))
+    (is (not (str/includes? (lean/question-prompt (core/question-by-n 4) {:q5-knowledge? true}) "general medical knowledge")))))
+
+(deftest explanations
+  (is (= {:text "Sentence 1 says so." :disagrees? false :suggested nil}
+         (lean/parse-explanation "AGREE. Sentence 1 says so." :yes)))
+  (is (= {:text "Nothing supports it." :disagrees? true :suggested nil}
+         (lean/parse-explanation "**DISAGREE**: Nothing supports it." :yes)))
+  (testing "a trailing answer of its own, as in the flu/GBS example"
+    (let [r (lean/parse-explanation "The narrative states the other vaccines were given (sentence 1). However, nothing indicates they caused it. Therefore, the proposed answer of \"yes\" is not supported by the text. Answer: unknown" :yes)]
+      (is (:disagrees? r))
+      (is (= :unknown (:suggested r)))
+      (is (str/ends-with? (:text r) "not supported by the text."))))
+  (is (not (:disagrees? (lean/parse-explanation "Sentence 3 shows it resolved.\nAnswer: yes" :yes))))
+  (is (= "Plain text." (:text (lean/parse-explanation "<think>hmm</think> Plain text." :no)))))
+
+(deftest explain-says-what-the-answer-means
+  (let [q5 (core/question-by-n 5)
+        t (lean/explain-instruction q5 :yes [1])]
+    (is (str/includes? t "That answer means: the narrative describes another illness"))
+    (is (str/includes? t "Start your reply with AGREE"))
+    (is (nil? (lean/answer-meaning q5 :maybe)))))

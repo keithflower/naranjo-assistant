@@ -97,7 +97,7 @@
         (let [q (first qs)]
           (if-let [g (lean/gated (:n q) (:narrative c))]
             (p/recur (rest qs) (assoc answers (:n q) g) stats)
-            (p/let [r (chat! opts [system {:role "user" :content (lean/question-prompt q)}] lean/answer-schema 60)]
+            (p/let [r (chat! opts [system {:role "user" :content (lean/question-prompt q {:q5-knowledge? (= "yes" (:q5-knowledge opts))})}] lean/answer-schema 60)]
               (p/recur (rest qs)
                        (assoc answers (:n q) (lean/interpret sents (parse-reply* (:text r))))
                        (add-stats stats (call-stats r))))))))))
@@ -115,7 +115,7 @@
         (let [q (first qs)]
           (if-let [g (lean/gated (:n q) (:narrative c))]
             (p/recur (rest qs) history (assoc answers (:n q) g) stats)
-            (let [msgs (conj history {:role "user" :content (lean/question-prompt q)})]
+            (let [msgs (conj history {:role "user" :content (lean/question-prompt q {:q5-knowledge? (= "yes" (:q5-knowledge opts))})})]
               (p/let [r (chat! opts msgs lean/answer-schema 60)]
                 (p/recur (rest qs)
                          (conj msgs {:role "assistant" :content (:text r)})

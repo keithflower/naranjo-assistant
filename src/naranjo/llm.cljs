@@ -148,8 +148,10 @@
   "Answer Q2-Q10 for one case. Questions are asked as one growing conversation
   so the narrative is read once. on-answer is called as (on-answer n result)
   as each answer arrives. stop? is an atom checked between questions.
+  context maps question numbers to reference text (e.g. label findings for Q5).
   Promise of {:answers {n result} :sentences [...] :stats {...}}."
-  [engine case-input {:keys [on-answer stop?] :or {on-answer (fn [_ _]) stop? (atom false)}}]
+  [engine case-input {:keys [on-answer stop? context q5-knowledge?]
+                      :or {on-answer (fn [_ _]) stop? (atom false)}}]
   (let [t0 (now)
         sents (sentences/split-sentences (:narrative case-input))
         system {:role "system" :content (lean/system-prompt case-input sents)}]
@@ -163,7 +165,8 @@
           (if-let [g (lean/gated n (:narrative case-input))]
             (do (on-answer n g)
                 (p/recur (rest qs) history (assoc answers n g) st))
-            (let [msgs (conj history {:role "user" :content (lean/question-prompt q)})
+            (let [msgs (conj history {:role "user" :content (lean/question-prompt q {:context (get context n)
+                                                                                     :q5-knowledge? q5-knowledge?})})
                   tq (now)]
               (-> (p/let [r (chat engine {:messages msgs :schema lean/answer-schema :max-tokens 60})]
                     (let [res0 (lean/interpret sents (parse-reply (:text r)))
@@ -186,18 +189,18 @@
                                  (p/recur (rest qs) [system] (assoc answers n res) st)))))))))))))
 
 (defn explain!
-  "Ask the model why an answer is supported. Promise of a short text.
-  A separate request, so it costs one extra read of the narrative."
-  [engine case-input sents {:keys [n] :as q} {:keys [answer evidence]}]
-  (let [system {:role "system" :content (lean/system-prompt case-input sents)}
-        user {:role "user"
-              :content (str "EXPLAIN_REQUEST\n" (lean/question-prompt q) "\n\n"
-                            "The proposed answer is \"" (name answer) "\""
-                            (when (seq evidence) (str ", citing sentence" (when (> (count evidence) 1) "s") " " (str/join ", " evidence)))
-                            ". In two or three short sentences of plain text (no JSON), say what the narrative states that supports "
-                            "or contradicts this answer for question " n ".")}]
-    (p/let [r (chat engine {:messages [system user] :max-tokens 160})]
-      (str/trim (str/replace (:text r) #"<think>[\s\S]*?</think>" "")))))
+  "Ask the model why an answer is or isn't supported. Promise of
+  {:text :disagrees? :suggested} (see lean/parse-explanation). A separate
+  request, so it costs one extra read of the narrative. context is the same
+  reference text the question was asked with."
+  ([engine case-input sents q answer] (explain! engine case-input sents q answer nil))
+  ([engine case-input sents {:keys [n] :as q} {:keys [answer evidence]} context]
+   (let [system {:role "system" :content (lean/system-prompt case-input sents)}
+         user {:role "user"
+               :content (str "EXPLAIN_REQUEST\n" (lean/question-prompt q {:context context}) "\n"
+                             (lean/explain-instruction q answer evidence))}]
+     (p/let [r (chat engine {:messages [system user] :max-tokens 180})]
+       (lean/parse-explanation (:text r) answer)))))
 
 (defn event-terms
   "Promise of label-style synonyms for the event (used for the Q1 label search)."

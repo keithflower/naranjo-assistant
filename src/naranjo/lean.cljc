@@ -59,10 +59,63 @@
 (defn- guide-lines [guide]
   (str/join "\n" (map #(str "- " %) guide)))
 
-(defn question-prompt [{:keys [n text guide]}]
-  (str "Question " n ": " text "\n"
-       "How to answer:\n" (guide-lines guide) "\n\n"
-       "Reply with JSON only: {\"evidence\": [sentence numbers], \"answer\": \"yes\" | \"no\" | \"unknown\"}"))
+(def q5-knowledge-line
+  "Experimental extra guidance for Q5 (see eval/RESULTS.md)."
+  "For this question you may use general medical knowledge to judge whether something the narrative mentions (an illness, infection, injury, another drug or vaccine) is a recognised cause of this kind of event. The thing itself must be in the narrative; cite the sentence that mentions it.")
+
+(defn question-prompt
+  "The prompt for one question. context is optional reference text that is not
+  part of the narrative (e.g. FDA label findings for other products given).
+  q5-knowledge? adds q5-knowledge-line to Q5."
+  ([q] (question-prompt q nil))
+  ([{:keys [n text guide]} {:keys [context q5-knowledge?]}]
+   (let [guide (cond-> (vec guide) (and q5-knowledge? (= n 5)) (conj q5-knowledge-line))]
+     (str "Question " n ": " text "\n"
+          "How to answer:\n" (guide-lines guide) "\n"
+          (when-not (str/blank? context)
+            (str "\nReference information (from FDA labels, not from the narrative; you may use it for this question):\n"
+                 context "\n"))
+          "\nReply with JSON only: {\"evidence\": [sentence numbers], \"answer\": \"yes\" | \"no\" | \"unknown\"}"))))
+
+;; ------------------------------------------------------------------ explanations
+
+(defn answer-meaning
+  "The question's own guidance line for an answer, e.g. for Q5 yes: \"yes: the
+  narrative describes another illness ... that could BY ITSELF explain the event.\""
+  [{:keys [guide]} answer]
+  (first (filter #(str/starts-with? % (str (name answer) ":")) guide)))
+
+(defn explain-instruction
+  "What Explain asks for: a verdict word first, so disagreement can be shown
+  instead of buried in the text. Restating what the answer means matters for
+  reverse-scored questions (Q5: Yes = other causes exist), which small models
+  otherwise misread."
+  [{:keys [n] :as q} answer evidence]
+  (str "The proposed answer to question " n " is \"" (name answer) "\""
+       (when (seq evidence)
+         (str ", citing sentence" (when (> (count evidence) 1) "s") " " (str/join ", " evidence)))
+       "."
+       (when-let [m (answer-meaning q answer)] (str " That answer means: " (str/replace m #"^\w+:\s*" "")))
+       " Start your reply with AGREE if the narrative (and any reference information above) supports this answer, "
+       "or DISAGREE if it doesn't. Then, in two or three short sentences of plain text (no JSON), say what supports or contradicts it. "
+       "Do not end with an answer of your own."))
+
+(defn parse-explanation
+  "{:text :disagrees? :suggested} from an Explain reply. Reads a leading
+  AGREE/DISAGREE, and also a trailing \"Answer: x\" that differs from the
+  answer (small models add one even when asked not to); both are removed."
+  [text answer]
+  (let [t (str/trim (str/replace (str text) #"<think>[\s\S]*?</think>" ""))
+        [_ verdict] (re-find #"(?i)^\**\s*(agree|disagree)\b" t)
+        t (str/trim (str/replace t #"(?i)^\**\s*(agree|disagree)\b\**[\s:.,\-–—]*" ""))
+        [tail said] (re-find #"(?i)\n?\s*\**(?:final\s+)?answer\**\s*[:=]\s*\**\"?(yes|no|unknown|don't know)\"?\**\.?\s*$" t)
+        t (if tail (str/trim (subs t 0 (- (count t) (count tail)))) t)
+        said (some-> said str/lower-case (#(if (= % "don't know") "unknown" %)) keyword)
+        disagrees? (or (= "disagree" (some-> verdict str/lower-case))
+                       (and said (not= said answer)))]
+    {:text t
+     :disagrees? (boolean disagrees?)
+     :suggested (when (and said (not= said answer)) said)}))
 
 (defn all-questions-schema [qs]
   {:type "object"
