@@ -14,8 +14,13 @@ A demo that applies the **Naranjo adverse drug reaction probability scale** to a
   - Q6 (placebo) and Q7 (drug level) are answered Don't know by rule when the narrative mentions neither.
 - **Evidence rule.** A Yes or No that cites no valid sentence is set to Don't know and flagged. Cited sentences are highlighted in the narrative.
 - **Q1 from the FDA label.** "Previous conclusive reports" can't be judged from a narrative, so the app fetches the drug's label from [openFDA](https://open.fda.gov/apis/drug/label/) and searches its safety sections for the event, with the model suggesting label-style synonyms first.
+  - A class name such as "influenza vaccine" or "flu vaccine" is searched across all matching products ("listed on 3 of 4 FDA labels"). Matching ignores accents and hyphens (Guillain-Barré = Guillain Barre).
+  - The drug field can list several products separated by commas: the first is the suspect that is scored, and the others' labels are checked too. If another product's label lists the event, Q5 (alternative causes) gets a note. The model is told which product is the suspect and which were also given.
+  - **Vaccines:** openFDA has no vaccine labels, and DailyMed (which has them) can't be called from a web page. So the deploy workflow downloads every DailyMed vaccine label (`scripts/build_vaccine_labels.py`, document type 53404-0) and publishes the safety sections as `data/vaccine-labels.json`, refreshed weekly. The app searches it for anything that looks like a vaccine, and for any name openFDA doesn't know (brand names like SHINGRIX). If DailyMed is down at build time, the site still deploys and vaccine lookups say the file is missing.
+  - If no label is found, the panel links to a DailyMed search.
+- **Other evidence, never scored.** Below the labels, the panel shows how many PubMed case reports mention the suspect and the event (NCBI E-utilities, with a link to the search), and for drugs, how many FAERS reports list the drug and include the event (openFDA). For vaccines it links to VAERS on CDC WONDER instead, since FAERS doesn't cover vaccines and VAERS has no query service a page can use. Spontaneous report counts are unverified and depend on how widely a drug is used, so they're labelled as context only. Published case reports are what Q1 actually asks about.
 - **Will it run here?** A tab that checks WebGPU, half-precision support, GPU details, memory, whether the model files and code can be downloaded from this network, and whether the browser has a built-in AI model. Then it runs a timed speed test. **Copy report** gives a text summary to send to IT.
-- **Privacy.** By default the model runs on the user's GPU. The only network calls are the one-time model download (cached afterwards) and the openFDA lookup, which sends the drug name only.
+- **Privacy.** By default the model runs on the user's GPU. The only network calls are the one-time model download (cached afterwards) and the label and evidence lookups (openFDA, PubMed), which send the drug name and event terms only, never case text.
 - **Optional cloud models.** For comparison, the app can also use Claude (Anthropic API) or any OpenAI-compatible server with the user's own key. See [Cloud models](#cloud-models-optional).
 - **Real-world examples.** Besides the 12 synthetic cases with reference answers, the example menu has six unscored reports from VAERS (public-domain US data), to show how the app copes with real, messier text.
 
@@ -36,11 +41,16 @@ src/naranjo/
   casefile.cljs   reading private test-case files (JSON/EDN)
   reply.cljs      reading JSON out of a model reply
   llm.cljs        WebLLM engine (+ mock engine), assessing a case, Explain
-  label_api.cljs  openFDA fetch (drug name only)
+  label_api.cljs  label lookups (openFDA, vaccine file) and PubMed/FAERS counts
+  evidence.cljc   PubMed and FAERS query builders (context, not scored)
   benchmark.cljs  benchmark runner, run storage, JSON/Markdown export
   app.cljs        Reagent UI
 public/
   index.html, css/style.css, worker.js (WebLLM web worker), data/results.json
+  data/vaccine-labels.json   built by the deploy workflow (not in the repository)
+scripts/
+  build_vaccine_labels.py    downloads vaccine labels from DailyMed (stdlib Python)
+  test_build_vaccine_labels.py  offline test of its parser
 test/naranjo/     cljs.test unit tests
 eval/             offline evaluation against a local model server (nbb)
 ```

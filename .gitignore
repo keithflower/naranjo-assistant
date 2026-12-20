@@ -4,3 +4,4 @@ node_modules/
 out/
 # compiled ClojureScript (built by CI or `npm run release`)
 public/js/
+public/data/vaccine-labels.json

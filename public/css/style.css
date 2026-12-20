@@ -246,3 +246,13 @@ label.check input { margin-top: 3px; flex: none; }
 @media (max-width: 700px) {
   .cloud-fields, .cloud-fields.three { grid-template-columns: 1fr; gap: 0; }
 }
+
+/* Label panel: one block per product */
+.label-block { padding: 6px 0; border-top: 1px dashed var(--border); }
+.label-block:first-of-type { border-top: none; }
+.label-block .tag { font-size: 0.72rem; margin-left: 0; }
+.label-list { margin: 4px 0 0; padding-left: 4px; list-style: none; columns: 2; }
+.label-list li { break-inside: avoid; }
+.field-hint { margin: -4px 0 10px; }
+@media (max-width: 700px) { .label-list { columns: 1; } }
+.evidence { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--border); display: flex; flex-direction: column; gap: 3px; }

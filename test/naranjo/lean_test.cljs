@@ -68,3 +68,11 @@
     (is (not (str/includes? (lean/question-prompt (core/question-by-n 5)) "71-year-old"))
         "question prompt carries no narrative, so the system prefix is shared")
     (is (= ["q2" "q5"] (:required (lean/all-questions-schema [(core/question-by-n 2) (core/question-by-n 5)]))))))
+
+(deftest several-products
+  (let [sents (naranjo.sentences/split-sentences "He got three vaccines. He developed GBS.")
+        one (naranjo.lean/system-prompt {:drug "influenza vaccine" :event "GBS"} sents)
+        many (naranjo.lean/system-prompt {:drug "influenza vaccine, yellow fever vaccine, tetanus vaccine" :event "GBS"} sents)]
+    (is (clojure.string/includes? one "Suspect drug: influenza vaccine\nAdverse event"))
+    (is (not (clojure.string/includes? one "Other drugs")))
+    (is (clojure.string/includes? many "Suspect drug: influenza vaccine\nOther drugs or vaccines given (not the suspect): yellow fever vaccine, tetanus vaccine\nAdverse event"))))

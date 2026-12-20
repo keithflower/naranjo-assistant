@@ -8,6 +8,7 @@
             [naranjo.core :as core]
             [naranjo.label :as label]
             [naranjo.label-api :as label-api]
+            [naranjo.evidence :as ev]
             [naranjo.llm :as llm]
             [naranjo.prompts :as prompts]
             [naranjo.benchmark :as bench]
@@ -251,7 +252,7 @@
 ;; ================================================================== assess
 
 (defn reset-results! []
-  (swap! state assoc :answers (blank-answers) :sentences [] :label nil :snapshot nil :stats nil
+  (swap! state assoc :answers (blank-answers) :sentences [] :label nil :evidence nil :snapshot nil :stats nil
          :pending #{} :status "" :editing? true :hot nil :hot-rows #{} :explaining #{}))
 
 (defn load-example! [id]
@@ -264,33 +265,68 @@
 (defn- set-q1! [m]
   (swap! state assoc-in [:answers 1] (merge {:source :label :flags []} m)))
 
+(defn- lookup-product
+  "Promise of the label findings for one product:
+  {:drug :mode :results [{:sum :search}] :decision} or {:drug :none? true}
+  or {:drug :error msg}."
+  [drug terms]
+  (-> (p/let [found (label-api/fetch-labels drug)]
+        (if (empty? (:labels found))
+          {:drug drug :none? true :vaccine? (label/vaccine-name? drug)
+           :vaccine-file-missing? (:vaccine-file-missing? found)}
+          (let [results (label/search-labels (:labels found) terms)]
+            {:drug drug :mode (:mode found) :results results
+             :source (:source found) :generated (:generated found)
+             :decision (label/q1-from-labels results drug)})))
+      (p/catch (fn [e] (js/console.warn e) {:drug drug :error (err-text e)}))))
+
+(defn q5-label-flags
+  "Notes for Q5 when another product given is labelled for the event."
+  [others]
+  (for [{:keys [drug decision]} others
+        :when (= :yes (:answer decision))]
+    (str "The FDA label for " drug ", also given, lists this event too: consider it as an alternative cause.")))
+
+(defn- fetch-evidence!
+  "PubMed and FAERS counts for the suspect, shown as context only. Runs in
+  the background; the assessment doesn't wait for it."
+  [suspect terms vaccine?]
+  (let [terms (ev/event-terms-for-search (first terms) (rest terms))]
+    (swap! state assoc :evidence {:state :loading :drug suspect :vaccine? vaccine?})
+    (p/let [pub (label-api/pubmed-case-reports suspect terms)
+            faers (if vaccine? nil (label-api/faers-counts suspect terms))]
+      (when (= suspect (get-in @state [:evidence :drug]))
+        (swap! state assoc :evidence {:state :done :drug suspect :vaccine? vaccine?
+                                      :terms terms :pubmed pub :faers faers})))))
+
 (defn run-label-lookup!
-  "Fill Q1 from the FDA label. Returns a promise."
+  "Look up the FDA labels of every product in the drug field. Q1 comes from
+  the first (the suspect); the others are shown and inform Q5. Returns a promise."
   [{:keys [drug event]}]
-  (if (or (str/blank? drug) (str/blank? event))
-    (do (swap! state assoc :label {:state :skipped})
-        (set-q1! {:answer :unknown
-                  :flags ["Enter the suspect drug and adverse event to look this up on the FDA label."]})
-        (p/resolved nil))
-    (do
-      (swap! state assoc :label {:state :loading :drug drug})
-      (-> (p/let [extra (if (:loaded? @state) (llm/event-terms @engine event) [])
-                  lbl (label-api/fetch-label drug)]
-            (if-not lbl
-              (do (swap! state assoc :label {:state :none :drug drug})
-                  (set-q1! {:answer :unknown
-                            :flags [(str "No FDA label found for \"" drug "\". Set Q1 by hand if you know of published reports.")]}))
-              (let [search (label/search-label lbl (cons event extra))
-                    decision (label/q1-from-label search)]
-                (swap! state assoc :label {:state :done :sum (label/label-summary lbl)
-                                           :search search :decision decision})
-                (set-q1! {:answer (:answer decision) :model-answer (:answer decision)
-                          :label-note (:note decision)}))))
-          (p/catch (fn [e]
-                     (js/console.warn e)
-                     (swap! state assoc :label {:state :error :message (err-text e)})
-                     (set-q1! {:answer :unknown
-                               :flags ["The label lookup failed (network or openFDA problem). Set Q1 by hand."]})))))))
+  (let [[suspect & others] (label/split-drugs drug)]
+    (if (or (nil? suspect) (str/blank? event))
+      (do (swap! state assoc :label {:state :skipped} :evidence nil)
+          (set-q1! {:answer :unknown
+                    :flags ["Enter the suspect drug and adverse event to look this up on the FDA label."]})
+          (p/resolved nil))
+      (do
+        (swap! state assoc :label {:state :loading :drug (str/join ", " (cons suspect others))})
+        (p/let [extra (if (:loaded? @state) (llm/event-terms @engine event) [])
+                terms (vec (distinct (cons event extra)))
+                found (p/all (map #(lookup-product % terms) (cons suspect others)))]
+          (let [[primary & rest-found] found
+                {:keys [decision none? error]} primary]
+            ;; not awaited; a vaccine label (from DailyMed) means no FAERS lookup
+            (fetch-evidence! suspect terms (or (label/vaccine-name? suspect) (= :dailymed (:source primary))))
+            (swap! state assoc :label {:state :done :terms (mapcat label/spelling-variants terms)
+                                       :primary primary :others (vec rest-found)})
+            (cond
+              error (set-q1! {:answer :unknown
+                              :flags ["The label lookup failed (network or openFDA problem). Set Q1 by hand."]})
+              none? (set-q1! {:answer :unknown
+                              :flags [(str "No FDA label found for \"" suspect "\". Set Q1 by hand if you know of published reports.")]})
+              :else (set-q1! {:answer (:answer decision) :model-answer (:answer decision)
+                              :label-note (:note decision)}))))))))
 
 (defn- stats-line [{:keys [calls wall-ms prompt-tokens output-tokens] :as st}]
   ;; for cloud models the time includes the network and there are no tok/s figures
@@ -342,6 +378,8 @@
                                                                   (update :pending disj n)
                                                                   (assoc :status (str "Asking the model… (" n " of 10 done)")))))})]
           (when fatal (engine-lost! fatal))
+          (when-let [notes (seq (q5-label-flags (get-in @state [:label :others])))]
+            (swap! state update-in [:answers 5 :flags] (fnil into []) notes))
           (swap! state assoc :running? false :pending #{} :stats stats :sentences sentences
                  :status (cond
                            fatal "Stopped: the model stopped working (see the message at the top). Answers so far are kept; you can finish by hand."
@@ -582,14 +620,14 @@
   [{:keys [kind url]}]
   (case kind
     :anthropic ["cloud" "Cloud model: case text is sent to Anthropic"
-                "The Claude model runs on Anthropic's servers. Case text, drug and event are sent there with your API key. Only the drug name is sent to openFDA for the label lookup."]
+                "The Claude model runs on Anthropic's servers. Case text, drug and event are sent there with your API key. For the label and evidence lookups, only the drug name and event terms are sent to openFDA and PubMed."]
     :openai (if (cloud/local-url? url)
               ["local" (str "Your own server: case text goes to " (cloud/host-of url))
-               "The model runs on a server on this computer. Only the drug name is sent to openFDA for the label lookup."]
+               "The model runs on a server on this computer. For the label and evidence lookups, only the drug name and event terms are sent to openFDA and PubMed."]
               ["cloud" (str "Cloud model: case text is sent to " (cloud/host-of url))
-               "The model runs on that server. Case text, drug and event are sent there. Only the drug name is sent to openFDA for the label lookup."])
+               "The model runs on that server. Case text, drug and event are sent there. For the label and evidence lookups, only the drug name and event terms are sent to openFDA and PubMed."])
     ["local" "Runs locally: case text never leaves your device"
-     "The model runs on your device via WebGPU. Only the drug name is sent to openFDA for the label lookup."]))
+     "The model runs on your device via WebGPU. For the label and evidence lookups, only the drug name and event terms are sent to openFDA and PubMed."]))
 
 (defn site-header []
   (let [[cls label tip] (privacy-text (:active @state))]
@@ -761,12 +799,14 @@
      [:div.row-2
       [:label.field [:span "Suspect drug"]
        [:input#drug {:type "text" :placeholder "e.g. atorvastatin" :auto-complete "off" :value drug
+                     :title "To list other drugs or vaccines given, add them after a comma. The first is the suspect that's scored."
                      :disabled (not editing?)
                      :on-change #(swap! state assoc-in [:input :drug] (target-value %))}]]
       [:label.field [:span "Adverse event"]
        [:input#event {:type "text" :placeholder "e.g. rhabdomyolysis" :auto-complete "off" :value event
                       :disabled (not editing?)
                       :on-change #(swap! state assoc-in [:input :event] (target-value %))}]]]
+     [:p.small.muted.field-hint "Other drugs or vaccines given? Add them after the suspect, separated by commas. Only the first is scored; the others' labels are checked as possible alternative causes (Q5)."]
      [:div.field [:span "Narrative"]
       (if editing?
         [:textarea#narrative {:rows 11 :value narrative :aria-label "Narrative"
@@ -809,6 +849,89 @@
      [:div#override-count.small.muted
       (when (pos? changed) (str changed " answer" (when (> changed 1) "s") " set by you"))]]))
 
+(defn- product-label [{:keys [brand generic]}]
+  (if (str/blank? brand) generic brand))
+
+(defn- dailymed-link [url text]
+  (when url [:a {:href url :target "_blank" :rel "noopener"} text]))
+
+(defn label-block
+  "What the FDA labels say for one product. role is \"Suspect\" or \"Also given\"."
+  [role {:keys [drug mode results decision none? error source generated vaccine? vaccine-file-missing?]}]
+  [:div.label-block
+   [:div [:span.tag role] " " [:strong drug]
+    (when source
+      [:span.small.muted " · from " (if (= source :dailymed)
+                                      (str "DailyMed vaccine labels"
+                                           (when generated (str ", downloaded " (subs generated 0 (min 10 (count generated))))))
+                                      "openFDA")])]
+   (cond
+     error [:div.small.muted "Lookup failed: " error]
+     none? [:div.small
+            (cond
+              vaccine-file-missing? "This copy of the app has no vaccine label file (it's downloaded from DailyMed when the site is deployed), and openFDA has no vaccine labels. "
+              vaccine? "No matching vaccine label found. "
+              :else "No label found on openFDA or among vaccine labels. ")
+            [dailymed-link (label/dailymed-search-url drug) "Search DailyMed"]]
+     (= mode :single)
+     (let [{:keys [sum search]} (first results)
+           {:keys [brand generic effective dailymed]} sum]
+       [:<>
+        [:div.small "FDA label: " (product-label sum)
+         (when (and (not (str/blank? brand)) (not (str/blank? generic)))
+           (str " (" (str/lower-case generic) ")"))
+         (when-not (str/blank? effective) (str ", revised " effective))
+         (when dailymed [:<> " · " [dailymed-link dailymed "DailyMed"]])]
+        (if (seq (:hits search))
+          (for [h (take 2 (:hits search))]
+            ^{:key (:section h)}
+            [:div.hit [:strong (:section-name h) ": "] (:snippet h)])
+          [:div.small.muted "Not found in the boxed warning, warnings, adverse reactions or interactions sections."])])
+     :else
+     (let [found (filter #(seq (get-in % [:search :hits])) results)]
+       [:<>
+        [:div.small (:note decision)]
+        (for [{:keys [sum search]} (take 2 found)
+              :let [h (first (:hits search))]]
+          ^{:key (:dailymed sum)}
+          [:div.hit [:strong (product-label sum) ", " (str/lower-case (:section-name h)) ": "] (:snippet h)])
+        [:details.small
+         [:summary (count results) " labels searched"]
+         [:ul.label-list
+          (for [{:keys [sum search]} results]
+            ^{:key (or (:dailymed sum) (product-label sum))}
+            [:li (if (seq (:hits search)) "✓ " "– ")
+             [dailymed-link (:dailymed sum) (product-label sum)]
+             (when-not (str/blank? (:effective sum)) [:span.muted (str " (" (:effective sum) ")")])])]]]))])
+
+(defn- n-fmt [n] (if (number? n) (.toLocaleString n "en-US") "–"))
+
+(defn evidence-panel
+  "PubMed and FAERS counts for the suspect: context, never scored."
+  []
+  (when-let [{st :state :keys [drug vaccine? terms pubmed faers]} (:evidence @state)]
+    [:div.evidence
+     [:div.muted.small [:strong "Other evidence"] " (for the reviewer; not used in the score)"]
+     (if (= st :loading)
+       [:div.small [:span.spinner] " Checking PubMed" (when-not vaccine? " and FAERS") "…"]
+       [:<>
+        [:div.small
+         "PubMed: "
+         (if (number? (:count pubmed))
+           [:<> [:strong (n-fmt (:count pubmed))] " case report" (when (not= 1 (:count pubmed)) "s")
+            " mention " drug " and " (str/join " or " terms) ". "]
+           "couldn't get a count. ")
+         [dailymed-link (:url pubmed) "Open in PubMed"]]
+        (if vaccine?
+          [:div.small "Vaccine reports go to VAERS, not FAERS. VAERS has no search service this page can use: "
+           [dailymed-link ev/vaers-url "search VAERS on CDC WONDER"] "."]
+          [:div.small "FAERS: "
+           (if (:error faers)
+             "couldn't reach openFDA."
+             [:<> [:strong (n-fmt (:with-event faers))] " of " (n-fmt (:all faers)) " reports listing " drug
+              " include " (str/join " or " terms) "."])])
+        [:div.small.muted "Spontaneous reports are unverified and don't show that the drug caused the event; counts depend on how often a drug is used. Published case reports are what Q1 asks about; check whether they're conclusive."]])]))
+
 (defn label-panel []
   (let [lbl (:label @state)]
     (when lbl
@@ -816,23 +939,12 @@
        (case (:state lbl)
          :skipped [:span.muted "Label lookup skipped: drug or event not given."]
          :loading [:<> [:span.spinner] " Looking up " [:strong (:drug lbl)] " on openFDA…"]
-         :none [:span.muted "No FDA label found for “" (:drug lbl) "”."]
-         :error [:span.muted "Label lookup failed: " (:message lbl)]
-         :done (let [{:keys [sum search]} lbl
-                     {:keys [brand generic effective dailymed]} sum]
-                 [:<>
-                  [:div [:strong "FDA label: "] (if (str/blank? brand) generic brand)
-                   (when (and (not (str/blank? brand)) (not (str/blank? generic)))
-                     (str " (" (str/lower-case generic) ")"))
-                   (when-not (str/blank? effective) (str ", revised " effective))
-                   (when dailymed
-                     [:<> " · " [:a {:href dailymed :target "_blank" :rel "noopener"} "DailyMed"]])]
-                  [:div.muted.small "Terms searched: " (str/join ", " (:terms search))]
-                  (if (seq (:hits search))
-                    (for [h (take 3 (:hits search))]
-                      ^{:key (:section h)}
-                      [:div.hit [:strong (:section-name h) ": "] (:snippet h)])
-                    [:div.small "Not found in the boxed warning, warnings, adverse reactions or interactions sections."])])
+         :done [:<>
+                [:div.muted.small "FDA labels · terms searched: " (str/join ", " (distinct (:terms lbl)))]
+                [label-block "Suspect" (:primary lbl)]
+                (for [o (:others lbl)]
+                  ^{:key (:drug o)} [label-block "Also given" o])
+                [evidence-panel]]
          nil)])))
 
 (defn- clip [s n] (if (> (count s) n) (str (subs s 0 n) "…") s))
@@ -1158,10 +1270,11 @@
      [:li [:strong "Every answer must cite evidence."]
       " A Yes or No that cites no sentence is set to Don't know and flagged."]
      [:li [:strong "Q1 comes from the FDA label."]
-      " \"Previous conclusive reports\" can't be judged from a narrative, so the app searches the drug's label on openFDA, with the model suggesting label-style synonyms for the event."]
+      " \"Previous conclusive reports\" can't be judged from a narrative, so the app searches the drug's FDA label (openFDA for drugs, DailyMed for vaccines), with the model suggesting label-style synonyms for the event. "
+      "PubMed case report and FAERS counts are shown alongside as context, but never scored."]
      [:li [:strong "By default, everything runs locally."]
       " The model is downloaded once and runs on your GPU through "
-      [:a {:href "https://github.com/mlc-ai/web-llm"} "WebLLM"] ". Only the drug name is sent to openFDA."]]
+      [:a {:href "https://github.com/mlc-ai/web-llm"} "WebLLM"] ". Only the drug name and event terms are sent out, to openFDA and PubMed."]]
     [:h2 "Cloud models (optional)"]
     [:p "For comparison, the app can also use Claude through the Anthropic API, or any OpenAI-compatible server (OpenRouter, a company gateway, or Ollama or LM Studio on your own computer). "
      "You bring your own API key; calls go straight from this page to the provider, and the label at the top of the page shows where case text is going. "

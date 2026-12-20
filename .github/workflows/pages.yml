@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: "17 9 * * 1"   # Mondays: refresh the vaccine labels from DailyMed
 
 permissions:
   contents: read
@@ -39,6 +41,14 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npx shadow-cljs release app
+
+      - run: python3 scripts/test_build_vaccine_labels.py
+      # openFDA has no vaccine labels and DailyMed can't be called from a web
+      # page, so vaccine labels are downloaded here and published with the site.
+      # If DailyMed is down the site still deploys; vaccine lookups then say so.
+      - name: Download vaccine labels from DailyMed
+        continue-on-error: true
+        run: python3 scripts/build_vaccine_labels.py public/data/vaccine-labels.json
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

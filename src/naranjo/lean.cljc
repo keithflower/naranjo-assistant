@@ -10,7 +10,8 @@
   Pure functions, shared by the app and the offline evaluation."
   (:require [clojure.string :as str]
             [naranjo.core :as core]
-            [naranjo.sentences :as sentences]))
+            [naranjo.sentences :as sentences]
+            [naranjo.label :refer [split-drugs]]))
 
 ;; ------------------------------------------------------------------ gating
 
@@ -30,12 +31,22 @@
 
 ;; ------------------------------------------------------------------ prompts
 
+(defn- suspect-lines
+  "The suspect drug line, plus other products given when the drug field lists
+  several (the first is the suspect). A single drug gives exactly the
+  original wording, so evaluated prompts are unchanged."
+  [drug]
+  (let [[suspect & others] (split-drugs drug)]
+    (str "Suspect drug: " (or suspect "(not given)") "\n"
+         (when (seq others)
+           (str "Other drugs or vaccines given (not the suspect): " (str/join ", " others) "\n")))))
+
 (defn system-prompt [{:keys [drug event]} sents]
   (str "You help a pharmacovigilance reviewer apply the Naranjo adverse drug reaction probability scale to ONE case narrative.\n"
        "Use ONLY what the narrative states; do not use outside medical knowledge to fill gaps.\n"
        "If the narrative does not clearly answer a question, the answer is \"unknown\". Never answer \"no\" just because something is not mentioned.\n"
        "The narrative's sentences are numbered. \"evidence\" lists the numbers of the sentences your answer relies on (an empty list if none).\n\n"
-       "Suspect drug: " (if (str/blank? drug) "(not given)" drug) "\n"
+       (suspect-lines drug)
        "Adverse event: " (if (str/blank? event) "(not given)" event) "\n\n"
        "Narrative:\n" (sentences/numbered sents)))
 

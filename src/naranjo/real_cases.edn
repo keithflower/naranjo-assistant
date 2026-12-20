@@ -31,10 +31,10 @@
   :title "VAERS: influenza vaccine, Guillain-Barr\u00e9 syndrome"
   :style "Real VAERS report"
   :source {:name "VAERS" :vaers-id 415865}
-  :drug "influenza vaccine"
+  :drug "influenza vaccine, yellow fever vaccine, tetanus vaccine"
   :event "Guillain-Barre syndrome"
   :narrative "Pt a 67 year old male received flu vaccine along with yellow fever and tetanus vaccines on 11/4/2010.  He developed a sore throat initially and URTI with productive cough that lasted 10 days and started 2 days following the vaccines.  Pt was admitted 11/30/2010 with shoulder pain (initial symptom), increased weakness, unsteady gait, bilateral leg and arm numbness.  LP showed CSF had elevated protein levels at 125 mg/dL without increased WBC and Guillain Barre Syndrome was suspected.  Pt received IVIG 0.4 g/kg x 5 days starting 12/2/2010.  EMG results 12/3/2010 showed prolonged F waves which are also indicative of GBS.  Pt's symptoms progressed while inpatient to facial paralysis and respiratory symptoms along with increasing weakness and inability to ambulate.  Symptoms began improving 12/6/2010 and transferred 12/9/2010 for rehab where he was discharged 12/29/2010.  At time of d/c was able to perform ADLs with little to no assistance."
-  :note "A good test of Q5: two other vaccines were given the same day, and an upper respiratory infection preceded the symptoms. Infections are a well-known trigger of Guillain-Barr\u00e9 syndrome. CSF protein and EMG findings are objective evidence (Q10)."}
+  :note "A good test of Q5: two other vaccines were given the same day (listed after the suspect, so their labels are checked too), and an upper respiratory infection preceded the symptoms. Infections are a well-known trigger of Guillain-Barr\u00e9 syndrome. CSF protein and EMG findings are objective evidence (Q10)."}
 
  {:id "vaers-401668"
   :title "VAERS: Boostrix, injection-site itching and redness"

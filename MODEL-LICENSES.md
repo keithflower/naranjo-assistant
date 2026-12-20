@@ -51,3 +51,6 @@ This app doesn't distribute Llama itself: the user's browser downloads it from H
 | Synthetic test cases (`cases.edn`) | Written for this project. Fictional patients. | Part of this project |
 | Real-world examples (`real_cases.edn`) | US Vaccine Adverse Event Reporting System (VAERS), symptom text of six reports, taken from the Hugging Face dataset `chrisvoncsefalvay/vaers-outcomes` | VAERS data is published by the US government (CDC and FDA) and is in the public domain. The Hugging Face compilation is labelled Apache 2.0. Each example carries its VAERS ID, so it can be checked against the official VAERS data files. |
 | FDA drug labels (Q1 lookup) | openFDA | Public domain; openFDA terms of service apply |
+| FDA vaccine labels (Q1 lookup) | DailyMed (US National Library of Medicine), downloaded when the site is deployed | US government data; DailyMed's terms apply. Label text is published by FDA. |
+| PubMed case report counts | NCBI E-utilities | Counts and links only; no abstracts are stored or shown. NCBI usage guidelines apply. |
+| FAERS report counts | openFDA drug adverse events | Public domain; openFDA terms of service apply |
